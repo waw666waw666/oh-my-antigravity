@@ -25,7 +25,7 @@
 
 ## 二、核心特点
 
-- **单文件即下即用**：仅需下载单个 [`AgyLauncher.exe`](./AgyLauncher.exe)（约 6.26 MB），无需安装 Node.js、Python 或 `.NET` 运行库，Windows 10 / 11 双击即可运行。
+- **单文件即下即用**：仅需在 [Releases](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载单个 [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/latest/download/AgyLauncher.exe)（约 6.26 MB），无需安装 Node.js、Python 或 `.NET` 运行库，Windows 10 / 11 双击即可运行。
 - **零改包、抗升级**：通过原版客户端原生环境变量启动本地转发通道与独立本地证书，完全不改动官方 `Antigravity.exe`、`app.asar` 或 Windows 系统证书库。
 - **网络自适应**：默认自动跟随 Windows 系统代理（兼容 Clash / v2ray 等代理工具中途开关或改端口），也支持手动指定 `HTTP` / `SOCKS5` 代理或直连，并内置一键“测试连接”测速。
 - **多屏高分屏适配 + 系统托盘常驻**：支持在不同分辨率与缩放比显示器之间自由拖动不变形；点击右上角关闭默认最小化到右下角系统托盘持续提供本地转发。
@@ -36,8 +36,9 @@
 ## 三、下载与使用教程
 
 ### 第 1 步：下载程序
-直接下载本仓库根目录的 [`AgyLauncher.exe`](./AgyLauncher.exe) 到任意目录即可：
-- 文件名：`AgyLauncher.exe`（v2.1）
+前往本仓库的 [Releases 页面](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载最新版本，或直接点击直链下载 [`AgyLauncher.exe`（v2.1）](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.1/AgyLauncher.exe) 到任意目录即可：
+- 发布版本：`v2.1`
+- 文件名：`AgyLauncher.exe`
 - SHA-256：`1ABF1F2396ECE96DA4299CF393FEDB08396BEB47D6CDAC06EF852A667CF9E2CD`
 
 ### 第 2 步：先退出已在运行的 Antigravity（重要）

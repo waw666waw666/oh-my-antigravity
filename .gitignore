@@ -3,6 +3,7 @@
 /data/
 /certs/
 /logs/
+*.exe
 settings.json
 config.json
 *.pid
