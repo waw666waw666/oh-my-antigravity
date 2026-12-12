@@ -81,4 +81,18 @@ func TestBuildChildEnvWSLCompat(t *testing.T) {
 	if m3["WSLENV"] != "CUSTOM/u" {
 		t.Fatalf("expected untouched WSLENV=CUSTOM/u, got %q", m3["WSLENV"])
 	}
+
+	// Case 4: Non-ASCII and spaces in Windows CA cert path preserved intact with /pu
+	cfg4 := config.DefaultSettings()
+	cfg4.WSLCompat = true
+	cfg4.RelaxedCert = false
+	nonASCIIPath := `D:\用户 目录\Agy Launcher\certs\ca.crt`
+	out4 := buildChildEnv([]string{"PATH=C:\\Windows"}, "http://172.25.0.1:50100", nonASCIIPath, cfg4)
+	m4, _ := envToMap(out4)
+	if m4[vault.S(vault.KEnvCA)] != nonASCIIPath {
+		t.Fatalf("expected CA path %q, got %q", nonASCIIPath, m4[vault.S(vault.KEnvCA)])
+	}
+	if !strings.Contains(m4["WSLENV"], vault.S(vault.KEnvCA)+"/pu") {
+		t.Fatalf("expected /pu translation in WSLENV, got %q", m4["WSLENV"])
+	}
 }

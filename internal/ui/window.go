@@ -210,7 +210,7 @@ func (a *App) Run() error {
 	hwnd, _, createErr := procCreateWindowExW.Call(
 		wsExAppWindow,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.2"))),
+		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.2.1"))),
 		style,
 		uintptr((int32(scrW)-w)/2),
 		uintptr((int32(scrH)-h)/2),

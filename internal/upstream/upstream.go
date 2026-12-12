@@ -147,7 +147,7 @@ func isSelfLoop(u *url.URL, listenPort int) bool {
 		return false
 	}
 	h := strings.ToLower(u.Hostname())
-	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+	return h == "127.0.0.1" || h == "localhost" || h == "::1" || IsLocalInterfaceIP(h)
 }
 
 // Resolve picks the active upstream route dynamically based on current settings and OS state.

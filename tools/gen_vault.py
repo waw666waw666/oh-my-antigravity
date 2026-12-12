@@ -39,6 +39,8 @@ SECRETS = {
     "ClientExeName":   "Antigravity.exe",
     "ClientDirName":   "Antigravity",
     "ClientLockName":  "lockfile",
+    "WSLStateFile":    "wsl_state.json",
+    "EnvWSLDistro":    "ANTIGRAVITY_WSL_DISTRO",
 }
 
 

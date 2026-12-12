@@ -79,6 +79,8 @@ func LoadOrInit(customDataDir string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
+	} else if absDir, absErr := filepath.Abs(dataDir); absErr == nil {
+		dataDir = absDir
 	}
 	for _, sub := range []string{"certs", "logs"} {
 		if err := os.MkdirAll(filepath.Join(dataDir, sub), 0o755); err != nil {

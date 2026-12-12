@@ -48,12 +48,14 @@ type StatusSnapshot struct {
 }
 
 type Server struct {
-	store         *config.Store
-	ca            *cert.Authority
-	tlsCfg        *tls.Config
-	onUpdate      func()
-	wslHostIPsFn  func() []string
-	wslMirroredFn func() bool
+	store             *config.Store
+	ca                *cert.Authority
+	tlsCfg            *tls.Config
+	onUpdate          func()
+	wslHostIPsFn      func() []string
+	wslMirroredFn     func() bool
+	wslDistroFn       func() string
+	wslGatewayProbeFn func(distro string) string
 
 	ln         net.Listener
 	httpSrv    *http.Server
@@ -64,6 +66,7 @@ type Server struct {
 	wslMu         sync.Mutex
 	wslListeners  map[string]net.Listener
 	wslBindFailed map[string]bool
+	wslProbedIP   string
 	wslLastStatus string
 
 	mu             sync.RWMutex
@@ -78,12 +81,14 @@ type Server struct {
 }
 
 type Options struct {
-	Store          *config.Store
-	CA             *cert.Authority
-	UpstreamTLS    *tls.Config
-	OnStateChanged func()
-	WSLHostIPs     func() []string
-	WSLMirrored    func() bool
+	Store           *config.Store
+	CA              *cert.Authority
+	UpstreamTLS     *tls.Config
+	OnStateChanged  func()
+	WSLHostIPs      func() []string
+	WSLMirrored     func() bool
+	WSLDistro       func() string
+	WSLGatewayProbe func(distro string) string
 }
 
 func Start(opts Options) (*Server, error) {
@@ -104,23 +109,35 @@ func Start(opts Options) (*Server, error) {
 	if wslMirroredFn == nil {
 		wslMirroredFn = upstream.IsWSLMirroredMode
 	}
+	wslDistroFn := opts.WSLDistro
+	if wslDistroFn == nil {
+		wslDistroFn = upstream.DetectConfiguredWSLDistro
+	}
+	wslGatewayProbeFn := opts.WSLGatewayProbe
+	if wslGatewayProbeFn == nil {
+		wslGatewayProbeFn = func(distro string) string {
+			return upstream.ProbeWSLGatewayIP(distro, 8*time.Second)
+		}
+	}
 
 	s := &Server{
-		store:         opts.Store,
-		ca:            opts.CA,
-		tlsCfg:        opts.UpstreamTLS,
-		onUpdate:      opts.OnStateChanged,
-		wslHostIPsFn:  wslHostIPsFn,
-		wslMirroredFn: wslMirroredFn,
-		ln:            ln,
-		actualPort:    port,
-		innerLn:       newConnChanListener(ln.Addr()),
-		wslListeners:  make(map[string]net.Listener),
-		wslBindFailed: make(map[string]bool),
-		diagLevel:     DiagWaiting,
-		diagTitle:     "等待客户端连接",
-		diagDetail:    "点击下方“启动 Antigravity”后自动接管并保持连接",
-		logFile:       lf,
+		store:             opts.Store,
+		ca:                opts.CA,
+		tlsCfg:            opts.UpstreamTLS,
+		onUpdate:          opts.OnStateChanged,
+		wslHostIPsFn:      wslHostIPsFn,
+		wslMirroredFn:     wslMirroredFn,
+		wslDistroFn:       wslDistroFn,
+		wslGatewayProbeFn: wslGatewayProbeFn,
+		ln:                ln,
+		actualPort:        port,
+		innerLn:           newConnChanListener(ln.Addr()),
+		wslListeners:      make(map[string]net.Listener),
+		wslBindFailed:     make(map[string]bool),
+		diagLevel:         DiagWaiting,
+		diagTitle:         "等待客户端连接",
+		diagDetail:        "点击下方“启动 Antigravity”后自动接管并保持连接",
+		logFile:           lf,
 	}
 
 	s.innerSrv = &http.Server{
@@ -177,6 +194,7 @@ func (s *Server) SyncWSLListeners() {
 			delete(s.wslListeners, ip)
 		}
 		s.wslBindFailed = make(map[string]bool)
+		s.wslProbedIP = ""
 		s.wslLastStatus = ""
 		s.wslMu.Unlock()
 		return
@@ -186,6 +204,7 @@ func (s *Server) SyncWSLListeners() {
 			_ = ln.Close()
 			delete(s.wslListeners, ip)
 		}
+		s.wslProbedIP = ""
 		needLog := s.wslLastStatus != "mirrored"
 		s.wslLastStatus = "mirrored"
 		s.wslMu.Unlock()
@@ -195,11 +214,20 @@ func (s *Server) SyncWSLListeners() {
 		return
 	}
 
-	ips := s.wslHostIPsFn()
-	wanted := make(map[string]bool, len(ips))
-	for _, ip := range ips {
-		wanted[ip] = true
+	ips := append([]string(nil), s.wslHostIPsFn()...)
+	if s.wslProbedIP != "" && upstream.IsLocalInterfaceIP(s.wslProbedIP) {
+		ips = append(ips, s.wslProbedIP)
 	}
+	wanted := make(map[string]bool, len(ips))
+	var uniqueIPs []string
+	for _, ip := range ips {
+		if !wanted[ip] {
+			wanted[ip] = true
+			uniqueIPs = append(uniqueIPs, ip)
+		}
+	}
+	sort.Strings(uniqueIPs)
+	ips = uniqueIPs
 	for ip, ln := range s.wslListeners {
 		if !wanted[ip] {
 			_ = ln.Close()
@@ -255,12 +283,45 @@ func (s *Server) EffectiveProxyURL() string {
 	}
 
 	s.wslMu.Lock()
+	boundCount := len(s.wslListeners)
+	probedIP := s.wslProbedIP
+	s.wslMu.Unlock()
+
+	if boundCount != 1 {
+		if distro := strings.TrimSpace(s.wslDistroFn()); distro != "" {
+			s.appendLog("[WSL] 正在动态探测发行版 %s 的宿主机网关地址...", distro)
+			if gwIP := strings.TrimSpace(s.wslGatewayProbeFn(distro)); gwIP != "" && upstream.IsLocalInterfaceIP(gwIP) {
+				s.wslMu.Lock()
+				s.wslProbedIP = gwIP
+				probedIP = gwIP
+				s.wslMu.Unlock()
+				s.SyncWSLListeners()
+			}
+		}
+	}
+
+	s.wslMu.Lock()
 	ips := make([]string, 0, len(s.wslListeners))
 	for ip := range s.wslListeners {
 		ips = append(ips, ip)
 	}
 	s.wslMu.Unlock()
 	sort.Strings(ips)
+
+	if probedIP != "" {
+		ordered := make([]string, 0, len(ips))
+		for _, ip := range ips {
+			if ip == probedIP {
+				ordered = append(ordered, ip)
+			}
+		}
+		for _, ip := range ips {
+			if ip != probedIP {
+				ordered = append(ordered, ip)
+			}
+		}
+		ips = ordered
+	}
 
 	for _, ip := range ips {
 		addr := net.JoinHostPort(ip, strconv.Itoa(s.actualPort))
@@ -411,7 +472,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 			_ = tlsConn.Close()
 			return
 		}
-		s.noticeMainConnected()
+		s.noticeMainConnected(r.RemoteAddr)
 		if !s.innerLn.Enqueue(tlsConn) {
 			_ = tlsConn.Close()
 		}
@@ -451,7 +512,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-func (s *Server) noticeMainConnected() {
+func (s *Server) noticeMainConnected(remoteAddr string) {
 	s.mu.Lock()
 	shouldLog := time.Since(s.lastMainNotice) > 15*time.Second
 	if shouldLog {
@@ -459,6 +520,14 @@ func (s *Server) noticeMainConnected() {
 	}
 	s.mu.Unlock()
 	if shouldLog {
+		host := remoteAddr
+		if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+			host = h
+		}
+		if ip := net.ParseIP(host); ip != nil && !upstream.IsLocalInterfaceIP(host) {
+			s.appendLog("[接入] WSL 客户端已连入宿主机网关 (%s)，加密转发通道建立成功", host)
+			return
+		}
 		s.appendLog("[接入] 客户端已连入本地网关，加密转发通道建立成功")
 	}
 }

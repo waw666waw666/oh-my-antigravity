@@ -414,3 +414,47 @@ func TestWSLSecondaryListenerAndDynamicToggle(t *testing.T) {
 		t.Fatalf("expected secondary WSL listener %s closed when WSLCompat=false", snap.WSLBindAddrs[0])
 	}
 }
+
+func TestWSLColdBootAndMultiAdapterDisambiguation(t *testing.T) {
+	tmpDir := t.TempDir()
+	store, err := config.LoadOrInit(tmpDir + "/data")
+	if err != nil {
+		t.Fatalf("LoadOrInit: %v", err)
+	}
+	cfg := store.Get()
+	cfg.ListenPort = 0
+	cfg.WSLCompat = true
+	_ = store.Save(cfg)
+
+	localCA, err := cert.EnsureCA(store.CertsDir())
+	if err != nil {
+		t.Fatalf("EnsureCA: %v", err)
+	}
+
+	// Case A: Cold boot / renamed adapter (WSLHostIPs empty), dynamic probe discovers 127.0.0.2
+	hostIPs := []string{}
+	probedGW := "127.0.0.2"
+	gw, err := proxy.Start(proxy.Options{
+		Store:           store,
+		CA:              localCA,
+		WSLHostIPs:      func() []string { return hostIPs },
+		WSLMirrored:     func() bool { return false },
+		WSLDistro:       func() string { return "AnyLinuxDistro" },
+		WSLGatewayProbe: func(distro string) string { return probedGW },
+	})
+	if err != nil {
+		t.Fatalf("proxy.Start: %v", err)
+	}
+	defer gw.Close()
+
+	if got := gw.EffectiveProxyURL(); !strings.HasPrefix(got, "http://127.0.0.2:") {
+		t.Fatalf("cold-boot dynamic probe expected 127.0.0.2, got %s", got)
+	}
+
+	// Case B: Multiple adapters (127.0.0.2 and 127.0.0.3), dynamic probe disambiguates to 127.0.0.3
+	hostIPs = []string{"127.0.0.2", "127.0.0.3"}
+	probedGW = "127.0.0.3"
+	if got := gw.EffectiveProxyURL(); !strings.HasPrefix(got, "http://127.0.0.3:") {
+		t.Fatalf("multi-adapter disambiguation expected 127.0.0.3, got %s", got)
+	}
+}

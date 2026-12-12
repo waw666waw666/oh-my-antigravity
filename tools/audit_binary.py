@@ -31,6 +31,8 @@ FORBIDDEN = [
     b"buildChildEnv",
     b"handleInnerHTTP",
     b"shouldHandleHost",
+    b"wsl_state.json",
+    b"ANTIGRAVITY_WSL_DISTRO",
 ]
 
 cur_user = os.environ.get("USERNAME", "").strip()
