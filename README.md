@@ -76,7 +76,39 @@
 
 ---
 
-## 六、交流与反馈
+## 六、源码结构与自行编译
+
+本项目已开源完整 Go 桌面端与代理内核源码（零第三方依赖，仅依赖 Go 标准库与 Windows 系统 API；构建脚本仅使用 Python 3 标准库）：
+
+- **环境要求**：Windows（`amd64`）、Go `1.23+`、Python `3.x`
+- **目录结构**：
+  - `cmd/agy-unlocker/`：程序入口与 Windows 图标 / Per-Monitor V2 DPI 清单资源（`.syso`）
+  - `internal/ui/`：原生 Win32 + GDI 双缓冲窗口界面、动态 DPI 适配与系统托盘
+  - `internal/proxy/`：本地 CONNECT 网关、分流转发、流程日志与单元测试
+  - `internal/rewrite/`：初始化阶段资格校验响应兼容改写与解压处理
+  - `internal/cert/`：本地私有根证书生成与按域名动态签发证书
+  - `internal/upstream/`：Windows 系统代理探测与 HTTP / SOCKS5 上游隧道拨号
+  - `internal/launcher/`：客户端自动定位、隔离环境注入与安全拉起
+  - `internal/config/`：运行目录、便携模式及配置持久化
+  - `internal/vault/`：构建期动态密钥加密的字符串库
+  - `tools/`：图标与清单生成器（`gen_rsrc.py`）、加密串生成器（`gen_vault.py`）、发布构建脚本（`build_release.py`）与二进制明文审计工具（`audit_binary.py`）
+
+- **运行测试**：
+  ```powershell
+  go test -v ./...
+  ```
+- **一键构建发布版 EXE**（自动重生成 `.syso` 与新随机密钥加密表，执行编译、`--self-test` 及 `audit_binary.py` 审计，默认输出至 `dist\AgyLauncher.exe`）：
+  ```powershell
+  python .\tools\build_release.py
+  ```
+- **普通开发编译**：
+  ```powershell
+  go build -ldflags "-H=windowsgui" -o AgyLauncher.exe ./cmd/agy-unlocker
+  ```
+
+---
+
+## 七、交流与反馈
 
 - **QQ 交流群：`971026075`**（学 AI 和技术加 QQ 群：`971026075`）
 - 觉得好用欢迎点个 ⭐ Star 支持！

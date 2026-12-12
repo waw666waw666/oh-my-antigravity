@@ -1,0 +1,11 @@
+# Build outputs & runtime artifacts
+/dist/
+/data/
+/certs/
+/logs/
+settings.json
+config.json
+*.pid
+*.tmp
+__pycache__/
+*.pyc
