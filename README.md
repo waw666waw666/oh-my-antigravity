@@ -25,9 +25,10 @@
 
 ## 二、核心特点
 
-- **单文件即下即用**：仅需在 [Releases](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载单个 [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/latest/download/AgyLauncher.exe)（约 6.26 MB），无需安装 Node.js、Python 或 `.NET` 运行库，Windows 10 / 11 双击即可运行。
+- **单文件即下即用**：仅需在 [Releases](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载单个 [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/latest/download/AgyLauncher.exe)（约 6.29 MB），无需安装 Node.js、Python 或 `.NET` 运行库，Windows 10 / 11 双击即可运行。
 - **零改包、抗升级**：通过原版客户端原生环境变量启动本地转发通道与独立本地证书，完全不改动官方 `Antigravity.exe`、`app.asar` 或 Windows 系统证书库。
 - **网络自适应**：默认自动跟随 Windows 系统代理（兼容 Clash / v2ray 等代理工具中途开关或改端口），也支持手动指定 `HTTP` / `SOCKS5` 代理或直连，并内置一键“测试连接”测速。
+- **原生兼容 WSL 2（NAT 与镜像网络）**：默认开启 **“WSL 兼容模式”**，自动绑定宿主机 WSL 虚拟网卡并通过 `WSLENV` 透传代理通道与 `/mnt/...` 证书路径（同时兼容 `.wslconfig` `networkingMode=mirrored`），切换 Antigravity 至 WSL 模式后同样生效。
 - **多屏高分屏适配 + 系统托盘常驻**：支持在不同分辨率与缩放比显示器之间自由拖动不变形；点击右上角关闭默认最小化到右下角系统托盘持续提供本地转发。
 - **清晰流程日志**：窗口内置“流程执行日志”，分阶段展示初始化、网络测速、客户端拉起、资格校验与改写、模型可用性验证和对话连接状态。
 
@@ -36,10 +37,10 @@
 ## 三、下载与使用教程
 
 ### 第 1 步：下载程序
-前往本仓库的 [Releases 页面](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载最新版本，或直接点击直链下载 [`AgyLauncher.exe`（v2.1）](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.1/AgyLauncher.exe) 到任意目录即可：
-- 发布版本：`v2.1`
+前往本仓库的 [Releases 页面](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载最新版本，或直接点击直链下载 [`AgyLauncher.exe`（v2.2）](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.2/AgyLauncher.exe) 到任意目录即可：
+- 发布版本：`v2.2`
 - 文件名：`AgyLauncher.exe`
-- SHA-256：`1ABF1F2396ECE96DA4299CF393FEDB08396BEB47D6CDAC06EF852A667CF9E2CD`
+- SHA-256：`B271D99B65371F30EA555A33D134C051304A3479085659FDC91EE895B928AF6D`
 
 ### 第 2 步：先退出已在运行的 Antigravity（重要）
 由于 Antigravity 客户端自带单实例保护机制，**如果之前直接打开了 Antigravity，请先完全关闭所有 Antigravity 窗口**，再由本启动助手重新拉起，否则代理配置不会注入到后台语言服务。
@@ -74,6 +75,9 @@
    - 勾选界面上的 **“宽松证书模式”**，点击 **“保存”**，关闭旧 Antigravity 窗口后重新点击 **“启动 Antigravity”** 即可。
 3. **默认端口 `50100` 被占用怎么办？**
    - 无需手动处理，程序会自动检测并切换到空闲本地端口（在右上角绿色状态胶囊与日志中可见）。
+4. **Antigravity 切换到 WSL 模式后如何使用？**
+   - 程序默认已勾选 **“WSL 兼容模式”**，会自动绑定 `vEthernet (WSL)` 虚拟网卡并将网关地址与证书路径通过 `WSLENV` 透传给 WSL（如已在 `.wslconfig` 配置 `networkingMode=mirrored` 镜像网络，则会直接复用 `127.0.0.1`）。
+   - 请确保 WSL 自身网络可正常访问 Google 账号认证服务（如开启代理工具 TUN 模式、镜像网络，或在 WSL `~/.bashrc` 配置可用的 `https_proxy`）；核心网关与资格改写会由助手自动接管。
 
 ---
 
@@ -88,7 +92,7 @@
   - `internal/proxy/`：本地 CONNECT 网关、分流转发、流程日志与单元测试
   - `internal/rewrite/`：初始化阶段资格校验响应兼容改写与解压处理
   - `internal/cert/`：本地私有根证书生成与按域名动态签发证书
-  - `internal/upstream/`：Windows 系统代理探测与 HTTP / SOCKS5 上游隧道拨号
+  - `internal/upstream/`：Windows 系统代理探测、WSL 虚拟网卡/镜像模式识别与 HTTP / SOCKS5 上游隧道拨号
   - `internal/launcher/`：客户端自动定位、隔离环境注入与安全拉起
   - `internal/config/`：运行目录、便携模式及配置持久化
   - `internal/vault/`：构建期动态密钥加密的字符串库

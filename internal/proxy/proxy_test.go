@@ -268,3 +268,149 @@ func TestGatewayEndToEndWithUpstreamProxy(t *testing.T) {
 		t.Fatalf("expected >=5 upstream CONNECT calls, got %d", connectHits.Load())
 	}
 }
+
+func TestWSLSecondaryListenerAndDynamicToggle(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	upCA, err := cert.EnsureCA(tmpDir + "/up-ca")
+	if err != nil {
+		t.Fatalf("EnsureCA upstream: %v", err)
+	}
+	upLn, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		NextProtos: []string{"http/1.1"},
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			name := hello.ServerName
+			if name == "" {
+				name = "daily-cloudcode-pa.googleapis.com"
+			}
+			return upCA.GetCertificateForHost(name)
+		},
+	})
+	if err != nil {
+		t.Fatalf("tls.Listen: %v", err)
+	}
+	defer upLn.Close()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1internal:loadCodeAssist", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"currentTier":{"id":"standard-tier"},"ineligibleTiers":[{"reasonCode":"UNSUPPORTED_LOCATION","tierId":"free-tier"}]}`)
+	})
+	upHTTP := &http.Server{Handler: mux}
+	go func() { _ = upHTTP.Serve(upLn) }()
+	defer upHTTP.Close()
+
+	chainLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("chain listen: %v", err)
+	}
+	defer chainLn.Close()
+	chainSrv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			dst, err := net.Dial("tcp", upLn.Addr().String())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			hj := w.(http.Hijacker)
+			cConn, brw, _ := hj.Hijack()
+			_, _ = io.WriteString(cConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+			if brw.Reader.Buffered() > 0 {
+				b, _ := brw.Reader.Peek(brw.Reader.Buffered())
+				_, _ = dst.Write(b)
+			}
+			go func() { _, _ = io.Copy(dst, cConn); _ = dst.Close() }()
+			go func() { _, _ = io.Copy(cConn, dst); _ = cConn.Close() }()
+		}),
+	}
+	go func() { _ = chainSrv.Serve(chainLn) }()
+	defer chainSrv.Close()
+
+	store, err := config.LoadOrInit(tmpDir + "/data")
+	if err != nil {
+		t.Fatalf("LoadOrInit: %v", err)
+	}
+	cfg := store.Get()
+	cfg.ListenPort = 0
+	cfg.UpstreamMode = config.UpstreamManual
+	cfg.ManualUpstream = "http://" + chainLn.Addr().String()
+	cfg.WSLCompat = true
+	_ = store.Save(cfg)
+
+	localCA, err := cert.EnsureCA(store.CertsDir())
+	if err != nil {
+		t.Fatalf("EnsureCA local: %v", err)
+	}
+	upPool := x509.NewCertPool()
+	upPool.AppendCertsFromPEM(upCA.CertPEM)
+
+	mirrored := false
+	gw, err := proxy.Start(proxy.Options{
+		Store:       store,
+		CA:          localCA,
+		UpstreamTLS: &tls.Config{RootCAs: upPool},
+		WSLHostIPs:  func() []string { return []string{"127.0.0.2"} },
+		WSLMirrored: func() bool { return mirrored },
+	})
+	if err != nil {
+		t.Fatalf("proxy.Start: %v", err)
+	}
+	defer gw.Close()
+
+	eff := gw.EffectiveProxyURL()
+	if !strings.HasPrefix(eff, "http://127.0.0.2:") {
+		t.Fatalf("expected WSL effective URL on 127.0.0.2, got %s", eff)
+	}
+	snap := gw.Snapshot()
+	if len(snap.WSLBindAddrs) != 1 || !strings.HasPrefix(snap.WSLBindAddrs[0], "127.0.0.2:") {
+		t.Fatalf("unexpected WSLBindAddrs: %v", snap.WSLBindAddrs)
+	}
+
+	// Send request through secondary WSL listener 127.0.0.2:<port>
+	wslProxyU, _ := url.Parse(eff)
+	clientPool := x509.NewCertPool()
+	clientPool.AppendCertsFromPEM(localCA.CertPEM)
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:        http.ProxyURL(wslProxyU),
+			TLSNextProto: make(map[string]func(string, *tls.Conn) http.RoundTripper),
+			TLSClientConfig: &tls.Config{
+				RootCAs:    clientPool,
+				NextProtos: []string{"http/1.1"},
+			},
+		},
+	}
+	resp, err := client.Post("https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("WSL listener Post failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if bytes.Contains(body, []byte("ineligibleTiers")) {
+		t.Fatalf("expected ineligibleTiers stripped via WSL listener, got %s", body)
+	}
+
+	// Mirrored mode keeps 127.0.0.1 and closes secondary NAT listeners
+	mirrored = true
+	if got := gw.EffectiveProxyURL(); got != gw.ProxyURL() {
+		t.Fatalf("mirrored mode expected %s, got %s", gw.ProxyURL(), got)
+	}
+	if addrs := gw.Snapshot().WSLBindAddrs; len(addrs) != 0 {
+		t.Fatalf("mirrored mode expected 0 NAT listeners, got %v", addrs)
+	}
+
+	// Non-mirrored re-enables 127.0.0.2, then toggling WSLCompat=false disables it cleanly
+	mirrored = false
+	if got := gw.EffectiveProxyURL(); !strings.HasPrefix(got, "http://127.0.0.2:") {
+		t.Fatalf("expected 127.0.0.2 re-bound, got %s", got)
+	}
+	cfg = store.Get()
+	cfg.WSLCompat = false
+	_ = store.Save(cfg)
+	if got := gw.EffectiveProxyURL(); got != gw.ProxyURL() {
+		t.Fatalf("WSLCompat=false expected %s, got %s", gw.ProxyURL(), got)
+	}
+	if _, dialErr := net.DialTimeout("tcp", snap.WSLBindAddrs[0], 200*time.Millisecond); dialErr == nil {
+		t.Fatalf("expected secondary WSL listener %s closed when WSLCompat=false", snap.WSLBindAddrs[0])
+	}
+}

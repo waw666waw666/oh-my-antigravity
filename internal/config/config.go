@@ -25,6 +25,7 @@ type Settings struct {
 	ManualUpstream   string       `json:"manualUpstream"`
 	RelaxedCert      bool         `json:"relaxedCert"`
 	CompatChannel    bool         `json:"compatChannel"`
+	WSLCompat        bool         `json:"wslCompat"`
 	MinimizeToTray   bool         `json:"minimizeToTray"`
 }
 
@@ -36,6 +37,7 @@ func DefaultSettings() Settings {
 		ManualUpstream:   "http://127.0.0.1:7890",
 		RelaxedCert:      false,
 		CompatChannel:    true,
+		WSLCompat:        true,
 		MinimizeToTray:   true,
 	}
 }

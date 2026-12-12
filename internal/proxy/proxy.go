@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +37,9 @@ type StatusSnapshot struct {
 	ListenPort    int
 	UpstreamRoute string
 	CACertPath    string
+	WSLCompat     bool
+	WSLMirrored   bool
+	WSLBindAddrs  []string
 	DiagLevel     DiagLevel
 	DiagTitle     string
 	DiagDetail    string
@@ -43,16 +48,23 @@ type StatusSnapshot struct {
 }
 
 type Server struct {
-	store    *config.Store
-	ca       *cert.Authority
-	tlsCfg   *tls.Config
-	onUpdate func()
+	store         *config.Store
+	ca            *cert.Authority
+	tlsCfg        *tls.Config
+	onUpdate      func()
+	wslHostIPsFn  func() []string
+	wslMirroredFn func() bool
 
 	ln         net.Listener
 	httpSrv    *http.Server
 	innerSrv   *http.Server
 	innerLn    *connChanListener
 	actualPort int
+
+	wslMu         sync.Mutex
+	wslListeners  map[string]net.Listener
+	wslBindFailed map[string]bool
+	wslLastStatus string
 
 	mu             sync.RWMutex
 	diagLevel      DiagLevel
@@ -70,6 +82,8 @@ type Options struct {
 	CA             *cert.Authority
 	UpstreamTLS    *tls.Config
 	OnStateChanged func()
+	WSLHostIPs     func() []string
+	WSLMirrored    func() bool
 }
 
 func Start(opts Options) (*Server, error) {
@@ -82,18 +96,31 @@ func Start(opts Options) (*Server, error) {
 	logFp := filepath.Join(opts.Store.LogsDir(), "run.log")
 	lf, _ := os.OpenFile(logFp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 
+	wslHostIPsFn := opts.WSLHostIPs
+	if wslHostIPsFn == nil {
+		wslHostIPsFn = upstream.DetectWSLHostIPs
+	}
+	wslMirroredFn := opts.WSLMirrored
+	if wslMirroredFn == nil {
+		wslMirroredFn = upstream.IsWSLMirroredMode
+	}
+
 	s := &Server{
-		store:      opts.Store,
-		ca:         opts.CA,
-		tlsCfg:     opts.UpstreamTLS,
-		onUpdate:   opts.OnStateChanged,
-		ln:         ln,
-		actualPort: port,
-		innerLn:    newConnChanListener(ln.Addr()),
-		diagLevel:  DiagWaiting,
-		diagTitle:  "等待客户端连接",
-		diagDetail: "点击下方“启动 Antigravity”后自动接管并保持连接",
-		logFile:    lf,
+		store:         opts.Store,
+		ca:            opts.CA,
+		tlsCfg:        opts.UpstreamTLS,
+		onUpdate:      opts.OnStateChanged,
+		wslHostIPsFn:  wslHostIPsFn,
+		wslMirroredFn: wslMirroredFn,
+		ln:            ln,
+		actualPort:    port,
+		innerLn:       newConnChanListener(ln.Addr()),
+		wslListeners:  make(map[string]net.Listener),
+		wslBindFailed: make(map[string]bool),
+		diagLevel:     DiagWaiting,
+		diagTitle:     "等待客户端连接",
+		diagDetail:    "点击下方“启动 Antigravity”后自动接管并保持连接",
+		logFile:       lf,
 	}
 
 	s.innerSrv = &http.Server{
@@ -115,6 +142,7 @@ func Start(opts Options) (*Server, error) {
 	} else {
 		s.appendLog("[步骤2] 本地转发服务已启动，监听 127.0.0.1:%d", port)
 	}
+	s.SyncWSLListeners()
 	s.appendLog("[步骤3] 上游网络探测完成：%s", route.Display())
 	return s, nil
 }
@@ -137,9 +165,122 @@ func listenWithFallback(preferred int, allowFallback bool) (net.Listener, int, e
 func (s *Server) Port() int        { return s.actualPort }
 func (s *Server) ProxyURL() string { return fmt.Sprintf("http://127.0.0.1:%d", s.actualPort) }
 
+// SyncWSLListeners ensures secondary listeners on WSL virtual adapters match current settings.
+func (s *Server) SyncWSLListeners() {
+	cfg := s.store.Get()
+	mirrored := cfg.WSLCompat && s.wslMirroredFn()
+
+	s.wslMu.Lock()
+	if !cfg.WSLCompat {
+		for ip, ln := range s.wslListeners {
+			_ = ln.Close()
+			delete(s.wslListeners, ip)
+		}
+		s.wslBindFailed = make(map[string]bool)
+		s.wslLastStatus = ""
+		s.wslMu.Unlock()
+		return
+	}
+	if mirrored {
+		for ip, ln := range s.wslListeners {
+			_ = ln.Close()
+			delete(s.wslListeners, ip)
+		}
+		needLog := s.wslLastStatus != "mirrored"
+		s.wslLastStatus = "mirrored"
+		s.wslMu.Unlock()
+		if needLog {
+			s.appendLog("[WSL] 检测到镜像网络模式 (mirrored)，将复用 127.0.0.1:%d", s.actualPort)
+		}
+		return
+	}
+
+	ips := s.wslHostIPsFn()
+	wanted := make(map[string]bool, len(ips))
+	for _, ip := range ips {
+		wanted[ip] = true
+	}
+	for ip, ln := range s.wslListeners {
+		if !wanted[ip] {
+			_ = ln.Close()
+			delete(s.wslListeners, ip)
+		}
+	}
+	var newlyBound []string
+	var newlyFailed []string
+	for _, ip := range ips {
+		if _, exists := s.wslListeners[ip]; exists {
+			continue
+		}
+		addr := net.JoinHostPort(ip, strconv.Itoa(s.actualPort))
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			if !s.wslBindFailed[ip] {
+				s.wslBindFailed[ip] = true
+				newlyFailed = append(newlyFailed, addr)
+			}
+			continue
+		}
+		delete(s.wslBindFailed, ip)
+		s.wslListeners[ip] = ln
+		newlyBound = append(newlyBound, addr)
+		go func(l net.Listener) { _ = s.httpSrv.Serve(l) }(ln)
+	}
+	noAdapters := len(s.wslListeners) == 0 && len(ips) == 0
+	needNoneLog := noAdapters && s.wslLastStatus != "none"
+	if len(s.wslListeners) > 0 {
+		s.wslLastStatus = "nat"
+	} else if noAdapters {
+		s.wslLastStatus = "none"
+	}
+	s.wslMu.Unlock()
+
+	for _, addr := range newlyBound {
+		s.appendLog("[WSL] 已绑定宿主机 WSL 虚拟网卡 %s（NAT 模式可直接互通）", addr)
+	}
+	for _, addr := range newlyFailed {
+		s.appendLog("[WSL] 绑定虚拟网卡 %s 失败，将回退使用 127.0.0.1:%d", addr, s.actualPort)
+	}
+	if needNoneLog {
+		s.appendLog("[WSL] 暂未检测到活跃的 WSL 虚拟网卡，当前仅监听 127.0.0.1:%d", s.actualPort)
+	}
+}
+
+// EffectiveProxyURL returns the proxy URL best suited for both Windows and WSL processes.
+func (s *Server) EffectiveProxyURL() string {
+	s.SyncWSLListeners()
+	cfg := s.store.Get()
+	if !cfg.WSLCompat || s.wslMirroredFn() {
+		return s.ProxyURL()
+	}
+
+	s.wslMu.Lock()
+	ips := make([]string, 0, len(s.wslListeners))
+	for ip := range s.wslListeners {
+		ips = append(ips, ip)
+	}
+	s.wslMu.Unlock()
+	sort.Strings(ips)
+
+	for _, ip := range ips {
+		addr := net.JoinHostPort(ip, strconv.Itoa(s.actualPort))
+		if upstream.CanDialTCP(addr, 250*time.Millisecond) {
+			return fmt.Sprintf("http://%s", addr)
+		}
+		s.appendLog("[WSL] 本机试探 %s 未响应，已自动回退 127.0.0.1:%d", addr, s.actualPort)
+	}
+	return s.ProxyURL()
+}
+
 func (s *Server) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	s.wslMu.Lock()
+	for ip, ln := range s.wslListeners {
+		_ = ln.Close()
+		delete(s.wslListeners, ip)
+	}
+	s.wslMu.Unlock()
 	_ = s.innerLn.Close()
 	_ = s.innerSrv.Shutdown(ctx)
 	err := s.httpSrv.Shutdown(ctx)
@@ -152,6 +293,15 @@ func (s *Server) Close() error {
 func (s *Server) Snapshot() StatusSnapshot {
 	cfg := s.store.Get()
 	route := upstream.Resolve(cfg, s.actualPort)
+	mirrored := cfg.WSLCompat && s.wslMirroredFn()
+
+	s.wslMu.Lock()
+	wslAddrs := make([]string, 0, len(s.wslListeners))
+	for ip := range s.wslListeners {
+		wslAddrs = append(wslAddrs, net.JoinHostPort(ip, strconv.Itoa(s.actualPort)))
+	}
+	s.wslMu.Unlock()
+	sort.Strings(wslAddrs)
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -162,6 +312,9 @@ func (s *Server) Snapshot() StatusSnapshot {
 		ListenPort:    s.actualPort,
 		UpstreamRoute: route.Display(),
 		CACertPath:    s.ca.CertPath,
+		WSLCompat:     cfg.WSLCompat,
+		WSLMirrored:   mirrored,
+		WSLBindAddrs:  wslAddrs,
 		DiagLevel:     s.diagLevel,
 		DiagTitle:     s.diagTitle,
 		DiagDetail:    s.diagDetail,

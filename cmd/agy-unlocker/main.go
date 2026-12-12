@@ -66,7 +66,7 @@ func main() {
 		cfg := store.Get()
 		exePath := launcher.DetectClientExe(cfg.ClientPath)
 		if exePath != "" {
-			_ = launcher.Launch(exePath, gw.ProxyURL(), ca.CertPath, cfg)
+			_ = launcher.Launch(exePath, gw.EffectiveProxyURL(), ca.CertPath, cfg)
 		}
 	}
 

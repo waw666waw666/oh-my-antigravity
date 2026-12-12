@@ -16,7 +16,7 @@ import (
 	"agy-unlocker/internal/upstream"
 )
 
-const MainWindowClass = "AgyDesktopLauncherWndV21"
+const MainWindowClass = "AgyDesktopLauncherWndV22"
 
 const (
 	baseClientW = 680
@@ -32,6 +32,7 @@ const (
 	idBtnLaunch   = 108
 	idBtnOpenDir  = 109
 	idBtnQuit     = 110
+	idChkWSL      = 111
 
 	menuShow    = 201
 	menuLaunch  = 202
@@ -65,6 +66,7 @@ type App struct {
 	btnSaveCfg     uintptr
 	chkCompat      uintptr
 	chkRelaxed     uintptr
+	chkWSL         uintptr
 	chkMinTray     uintptr
 	btnProbe       uintptr
 	btnLaunch      uintptr
@@ -74,6 +76,7 @@ type App struct {
 
 	valCompat  bool
 	valRelaxed bool
+	valWSL     bool
 	valMinTray bool
 
 	trayAdded     bool
@@ -148,9 +151,10 @@ func (a *App) layoutControls() {
 	place(a.edtManualProxy, 376, 264, 188, 28, a.fontRegular)
 	place(a.btnSaveCfg, 574, 264, 74, 28, a.fontRegular)
 
-	place(a.chkCompat, 36, 304, 165, 24, a.fontRegular)
-	place(a.chkRelaxed, 232, 304, 165, 24, a.fontRegular)
-	place(a.chkMinTray, 428, 304, 210, 24, a.fontRegular)
+	place(a.chkCompat, 34, 304, 132, 24, a.fontRegular)
+	place(a.chkRelaxed, 172, 304, 132, 24, a.fontRegular)
+	place(a.chkWSL, 310, 304, 132, 24, a.fontRegular)
+	place(a.chkMinTray, 448, 304, 200, 24, a.fontRegular)
 
 	// Action bar
 	place(a.btnLaunch, 18, 348, 386, 40, a.fontBold)
@@ -206,7 +210,7 @@ func (a *App) Run() error {
 	hwnd, _, createErr := procCreateWindowExW.Call(
 		wsExAppWindow,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.1"))),
+		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.2"))),
 		style,
 		uintptr((int32(scrW)-w)/2),
 		uintptr((int32(scrH)-h)/2),
@@ -300,6 +304,7 @@ func (a *App) buildControls(hwnd uintptr) {
 
 	a.chkCompat = a.createChild("BUTTON", "标准兼容模式", wsTabStop|bsOwnerDraw, idChkCompat)
 	a.chkRelaxed = a.createChild("BUTTON", "宽松证书模式", wsTabStop|bsOwnerDraw, idChkRelaxed)
+	a.chkWSL = a.createChild("BUTTON", "WSL 兼容模式", wsTabStop|bsOwnerDraw, idChkWSL)
 	a.chkMinTray = a.createChild("BUTTON", "关闭时最小化到托盘", wsTabStop|bsOwnerDraw, idChkMinTray)
 
 	a.btnLaunch = a.createChild("BUTTON", "启动 Antigravity", wsTabStop|bsOwnerDraw, idBtnLaunch)
@@ -370,6 +375,7 @@ func (a *App) loadSettingsIntoUI() {
 
 	a.valCompat = cfg.CompatChannel
 	a.valRelaxed = cfg.RelaxedCert
+	a.valWSL = cfg.WSLCompat
 	a.valMinTray = cfg.MinimizeToTray
 }
 
@@ -396,6 +402,7 @@ func (a *App) collectAndSaveSettings() config.Settings {
 	}
 	cfg.CompatChannel = a.valCompat
 	cfg.RelaxedCert = a.valRelaxed
+	cfg.WSLCompat = a.valWSL
 	cfg.MinimizeToTray = a.valMinTray
 	_ = a.store.Save(cfg)
 	a.refreshView()
@@ -480,8 +487,16 @@ func (a *App) paintCanvas(hwnd uintptr) {
 	a.probeMu.Lock()
 	pt := a.probeText
 	a.probeMu.Unlock()
+	netLine := snap.UpstreamRoute
+	if snap.WSLCompat {
+		if snap.WSLMirrored {
+			netLine += "  [WSL: 镜像模式]"
+		} else if len(snap.WSLBindAddrs) > 0 {
+			netLine += "  [WSL: " + snap.WSLBindAddrs[0] + "]"
+		}
+	}
 	rcNet1 := rect{Left: a.px(32), Top: a.px(144), Right: a.px(548), Bottom: a.px(161)}
-	drawTextRect(hdc, "当前网络: "+snap.UpstreamRoute, &rcNet1, a.fontSmall, colTextSecondary, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	drawTextRect(hdc, "当前网络: "+netLine, &rcNet1, a.fontSmall, colTextSecondary, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	rcNet2 := rect{Left: a.px(32), Top: a.px(161), Right: a.px(548), Bottom: a.px(178)}
 	drawTextRect(hdc, "连接状态: "+pt, &rcNet2, a.fontSmall, colTextMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 
@@ -510,10 +525,11 @@ func (a *App) drawOwnerItem(dis *drawItemStruct) {
 	disabled := (dis.ItemState & odsDisabled) != 0
 	label := getWindowText(dis.HwndItem)
 
-	if id == idChkCompat || id == idChkRelaxed || id == idChkMinTray {
+	if id == idChkCompat || id == idChkRelaxed || id == idChkWSL || id == idChkMinTray {
 		_, _, _ = procFillRect.Call(dis.HDC, uintptr(unsafe.Pointer(&rc)), a.cardBrush)
 		checked := (id == idChkCompat && a.valCompat) ||
 			(id == idChkRelaxed && a.valRelaxed) ||
+			(id == idChkWSL && a.valWSL) ||
 			(id == idChkMinTray && a.valMinTray)
 
 		boxSz := a.px(16)
@@ -591,8 +607,13 @@ func (a *App) handleLaunchClicked() {
 	if cfg.RelaxedCert {
 		certLabel = "宽松证书模式"
 	}
-	a.gateway.AppendUserLog(fmt.Sprintf("[启动] 正在注入本地转发通道 (:%d, %s) 并拉起客户端...", snap.ListenPort, certLabel))
-	if err := launcher.Launch(cfg.ClientPath, a.gateway.ProxyURL(), snap.CACertPath, cfg); err != nil {
+	launchURL := a.gateway.EffectiveProxyURL()
+	wslNote := ""
+	if cfg.WSLCompat {
+		wslNote = ", WSL透传已开启"
+	}
+	a.gateway.AppendUserLog(fmt.Sprintf("[启动] 正在注入本地转发通道 (%s, %s%s) 并拉起客户端...", launchURL, certLabel, wslNote))
+	if err := launcher.Launch(cfg.ClientPath, launchURL, snap.CACertPath, cfg); err != nil {
 		a.gateway.AppendUserLog("[启动] 拉起客户端失败：" + err.Error())
 		showMessageBox(a.hwnd, "启动提示", err.Error(), mbOK|mbIconError)
 		return
@@ -811,6 +832,7 @@ func (a *App) wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr 
 			}
 		case idBtnSaveCfg:
 			cfg := a.collectAndSaveSettings()
+			a.gateway.SyncWSLListeners()
 			route := upstream.Resolve(cfg, a.gateway.Port())
 			a.gateway.AppendUserLog("[配置] 设置已保存，当前上游：" + route.Display())
 		case idChkCompat:
@@ -821,6 +843,16 @@ func (a *App) wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr 
 			a.valRelaxed = !a.valRelaxed
 			a.collectAndSaveSettings()
 			_, _, _ = procInvalidateRect.Call(a.chkRelaxed, 0, 1)
+		case idChkWSL:
+			a.valWSL = !a.valWSL
+			cfg := a.collectAndSaveSettings()
+			a.gateway.SyncWSLListeners()
+			if cfg.WSLCompat {
+				a.gateway.AppendUserLog("[配置] 已开启 WSL 兼容模式（将监听 WSL 网卡并透传配置至 WSL）")
+			} else {
+				a.gateway.AppendUserLog("[配置] 已关闭 WSL 兼容模式，仅监听本机 127.0.0.1")
+			}
+			_, _, _ = procInvalidateRect.Call(a.chkWSL, 0, 1)
 		case idChkMinTray:
 			a.valMinTray = !a.valMinTray
 			a.collectAndSaveSettings()

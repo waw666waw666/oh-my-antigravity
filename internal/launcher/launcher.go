@@ -100,13 +100,19 @@ func buildChildEnv(baseEnv []string, proxyURL, caCertPath string, settings confi
 		strings.ToUpper(kNoProxy): true,
 	}
 
-	out := make([]string, 0, len(baseEnv)+5)
+	out := make([]string, 0, len(baseEnv)+6)
+	var existingWSLENV string
 	for _, kv := range baseEnv {
 		idx := strings.IndexByte(kv, '=')
 		if idx <= 0 {
 			continue
 		}
-		if managed[strings.ToUpper(kv[:idx])] {
+		key := kv[:idx]
+		if managed[strings.ToUpper(key)] {
+			continue
+		}
+		if settings.WSLCompat && strings.EqualFold(key, "WSLENV") {
+			existingWSLENV = kv[idx+1:]
 			continue
 		}
 		out = append(out, kv)
@@ -116,15 +122,59 @@ func buildChildEnv(baseEnv []string, proxyURL, caCertPath string, settings confi
 		kProxy+"="+proxyURL,
 		kNoProxy+"="+vault.S(vault.KValNoProxy),
 	)
+	wslRequired := []string{kProxy + "/u", kNoProxy + "/u"}
 	if settings.CompatChannel {
 		out = append(out, kNoAI+"=0")
+		wslRequired = append(wslRequired, kNoAI+"/u")
 	}
 	if settings.RelaxedCert {
 		out = append(out, kStrict+"=false")
+		wslRequired = append(wslRequired, kStrict+"/u")
 	} else {
 		out = append(out, kCA+"="+caCertPath)
+		wslRequired = append(wslRequired, kCA+"/pu")
+	}
+	if settings.WSLCompat {
+		out = append(out, "WSLENV="+mergeWSLEnv(existingWSLENV, wslRequired))
 	}
 	return out
+}
+
+func mergeWSLEnv(existing string, required []string) string {
+	reqBases := make(map[string]bool, len(required))
+	for _, entry := range required {
+		reqBases[wslVarBase(entry)] = true
+	}
+
+	seen := make(map[string]bool)
+	var merged []string
+	for _, raw := range strings.Split(existing, ":") {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		base := wslVarBase(entry)
+		if reqBases[base] || seen[base] {
+			continue
+		}
+		seen[base] = true
+		merged = append(merged, entry)
+	}
+	for _, entry := range required {
+		base := wslVarBase(entry)
+		if !seen[base] {
+			seen[base] = true
+			merged = append(merged, entry)
+		}
+	}
+	return strings.Join(merged, ":")
+}
+
+func wslVarBase(entry string) string {
+	if idx := strings.IndexByte(entry, '/'); idx >= 0 {
+		return strings.ToUpper(strings.TrimSpace(entry[:idx]))
+	}
+	return strings.ToUpper(strings.TrimSpace(entry))
 }
 
 func ShellOpen(target string) error {
