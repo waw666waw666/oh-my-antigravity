@@ -1,9 +1,12 @@
 """
 Defender-safe hardened release builder for AgyLauncher (Windows amd64 & Linux amd64/arm64):
   1. Regenerates embedded Win32 icon/manifest COFF (.syso) and fresh split-key SHA-256 CTR string vault.
-  2. Stages a temporary Go build tree with opaque module name, package paths, and internal symbol names
-     so .gopclntab / reflection tables expose no revealing business package/function/struct names,
-     while keeping Go stdlib untouched so Windows Defender does not trigger garble false positives.
+  2. Stages a temporary Go build tree via tools/stager (Go stdlib go/parser + go/ast + go/format)
+     with opaque module name, package paths, filenames, and internal symbol names so .gopclntab /
+     reflection tables expose no revealing business package/function/struct names, without ever
+     mutating Go string literals, raw strings, rune literals, struct tags, comments, or shadowed
+     local variables — while keeping Go stdlib untouched so Windows Defender does not trigger
+     garble false positives.
   3. Builds with official `go build -trimpath` for requested target(s):
        --target windows-amd64  (default; also supports legacy positional [output_exe])
        --target linux-amd64
@@ -15,7 +18,6 @@ import argparse
 import os
 import pathlib
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -23,94 +25,11 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-PKG_MAP = {
-    "internal/cert": "internal/k1",
-    "internal/config": "internal/k2",
-    "internal/launcher": "internal/k3",
-    "internal/proxy": "internal/k4",
-    "internal/rewrite": "internal/k5",
-    "internal/ui": "internal/k6",
-    "internal/upstream": "internal/k7",
-    "internal/vault": "internal/k8",
-}
-
-SYMBOL_MAP = {
-    "ProcessPayload": "P01",
-    "IsInitPath": "P02",
-    "IsStreamPath": "P03",
-    "ClassifyRoute": "P04",
-    "Decompress": "P05",
-    "handleInnerHTTP": "h01",
-    "handleEntryHTTP": "h02",
-    "handleConnect": "h03",
-    "shouldHandleHost": "h04",
-    "recordInitStatus": "h05",
-    "recordSimpleEvent": "h06",
-    "recordChatStatus": "h07",
-    "noticeMainConnected": "h08",
-    "noticeAuthTunnel": "h09",
-    "SyncWSLListeners": "H10",
-    "EffectiveProxyURL": "H11",
-    "DetectClientExe": "L01",
-    "IsClientRunning": "L02",
-    "BuildShellExports": "L03",
-    "buildChildEnv": "l03",
-    "mergeWSLEnv": "l04",
-    "wslVarBase": "l05",
-    "parseSingletonLockPID": "l06",
-    "ProbeRemoteTLS": "U01",
-    "ReadSystemProxy": "U02",
-    "DialTunnel": "U03",
-    "DetectWSLHostIPs": "U06",
-    "IsWSLMirroredMode": "U07",
-    "ParseWSLMirroredConfig": "U08",
-    "CanDialTCP": "U09",
-    "DecodeConfigText": "U10",
-    "DetectConfiguredWSLDistro": "U11",
-    "ProbeWSLGatewayIP": "U12",
-    "ParseProcNetRouteGateway": "U13",
-    "IsLocalInterfaceIP": "U14",
-    "dialHTTPConnect": "u04",
-    "dialSOCKS5": "u05",
-    "readGnomeSystemProxy": "u06",
-    "readKDESystemProxy": "u07",
-    "parseKDEKioslaverc": "u08",
-    "GetCertificateForHost": "C01",
-    "EnsureCA": "C02",
-    "StatusSnapshot": "S01",
-    "DiagLevel": "D01",
-    "DiagWaiting": "D02",
-    "DiagSuccess": "D03",
-    "DiagPending": "D04",
-    "DiagRejected": "D05",
-}
-
 TARGETS = {
     "windows-amd64": ("windows", "amd64", "AgyLauncher.exe"),
     "linux-amd64": ("linux", "amd64", "agy-launcher-linux-amd64"),
     "linux-arm64": ("linux", "arm64", "agy-launcher-linux-arm64"),
 }
-
-
-def transform_go_source(text: str) -> str:
-    for old_pkg, new_pkg in PKG_MAP.items():
-        text = text.replace(f'"agy-unlocker/{old_pkg}"', f'"app/{new_pkg}"')
-    pkg_short = {
-        "cert": "k1",
-        "config": "k2",
-        "launcher": "k3",
-        "proxy": "k4",
-        "rewrite": "k5",
-        "ui": "k6",
-        "upstream": "k7",
-        "vault": "k8",
-    }
-    for old_p, new_p in pkg_short.items():
-        text = re.sub(rf"^package {old_p}\b", f"package {new_p}", text, flags=re.MULTILINE)
-        text = re.sub(rf"(?<![\w\-/\"'])\b{old_p}\.", f"{new_p}.", text)
-    for old_sym, new_sym in SYMBOL_MAP.items():
-        text = re.sub(rf"\b{old_sym}\b", new_sym, text)
-    return text
 
 
 def run_step(cmd, cwd, env=None):
@@ -121,25 +40,24 @@ def run_step(cmd, cwd, env=None):
 
 
 def stage_source(tmp: pathlib.Path, include_syso: bool) -> None:
-    (tmp / "go.mod").write_text("module app\n\ngo 1.23\n", encoding="utf-8")
-
-    cmd_dst = tmp / "cmd" / "main"
-    cmd_dst.mkdir(parents=True, exist_ok=True)
-    for p in sorted((ROOT / "cmd" / "agy-unlocker").iterdir()):
-        if p.suffix == ".go" and not p.name.endswith("_test.go"):
-            (cmd_dst / p.name).write_text(transform_go_source(p.read_text(encoding="utf-8")), encoding="utf-8")
-        elif include_syso and p.suffix == ".syso":
-            shutil.copy2(p, cmd_dst / p.name)
-
-    for old_rel, new_rel in PKG_MAP.items():
-        src_dir = ROOT / old_rel
-        dst_dir = tmp / new_rel
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        for idx, p in enumerate(sorted(src_dir.glob("*.go"))):
-            if p.name.endswith("_test.go"):
-                continue
-            obf_name = f"f_{idx:02d}_{abs(hash(p.name)) % 9000 + 1000}.go"
-            (dst_dir / obf_name).write_text(transform_go_source(p.read_text(encoding="utf-8")), encoding="utf-8")
+    cmd = [
+        "go",
+        "run",
+        "./tools/stager",
+        "-src",
+        str(ROOT),
+        "-dst",
+        str(tmp),
+    ]
+    if include_syso:
+        cmd.append("-include-syso")
+    # Always run the host Go AST stager with native host GOOS/GOARCH and CGO disabled.
+    env = os.environ.copy()
+    env["CGO_ENABLED"] = "0"
+    env.pop("GOOS", None)
+    env.pop("GOARCH", None)
+    env.pop("GOARM", None)
+    run_step(cmd, cwd=ROOT, env=env)
 
 
 def can_run_native(goos: str, goarch: str) -> bool:
