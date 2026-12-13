@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,10 +53,12 @@ type Server struct {
 	ca                *cert.Authority
 	tlsCfg            *tls.Config
 	onUpdate          func()
+	onLog             func(line string)
 	wslHostIPsFn      func() []string
 	wslMirroredFn     func() bool
 	wslDistroFn       func() string
 	wslGatewayProbeFn func(distro string) string
+	wslSupported      bool
 
 	ln         net.Listener
 	httpSrv    *http.Server
@@ -85,6 +88,7 @@ type Options struct {
 	CA              *cert.Authority
 	UpstreamTLS     *tls.Config
 	OnStateChanged  func()
+	OnLog           func(line string)
 	WSLHostIPs      func() []string
 	WSLMirrored     func() bool
 	WSLDistro       func() string
@@ -125,10 +129,12 @@ func Start(opts Options) (*Server, error) {
 		ca:                opts.CA,
 		tlsCfg:            opts.UpstreamTLS,
 		onUpdate:          opts.OnStateChanged,
+		onLog:             opts.OnLog,
 		wslHostIPsFn:      wslHostIPsFn,
 		wslMirroredFn:     wslMirroredFn,
 		wslDistroFn:       wslDistroFn,
 		wslGatewayProbeFn: wslGatewayProbeFn,
+		wslSupported:      runtime.GOOS == "windows" || opts.WSLHostIPs != nil || opts.WSLMirrored != nil,
 		ln:                ln,
 		actualPort:        port,
 		innerLn:           newConnChanListener(ln.Addr()),
@@ -184,6 +190,9 @@ func (s *Server) ProxyURL() string { return fmt.Sprintf("http://127.0.0.1:%d", s
 
 // SyncWSLListeners ensures secondary listeners on WSL virtual adapters match current settings.
 func (s *Server) SyncWSLListeners() {
+	if !s.wslSupported {
+		return
+	}
 	cfg := s.store.Get()
 	mirrored := cfg.WSLCompat && s.wslMirroredFn()
 
@@ -276,6 +285,9 @@ func (s *Server) SyncWSLListeners() {
 
 // EffectiveProxyURL returns the proxy URL best suited for both Windows and WSL processes.
 func (s *Server) EffectiveProxyURL() string {
+	if !s.wslSupported {
+		return s.ProxyURL()
+	}
 	s.SyncWSLListeners()
 	cfg := s.store.Get()
 	if !cfg.WSLCompat || s.wslMirroredFn() {
@@ -400,6 +412,9 @@ func (s *Server) appendLog(format string, args ...any) {
 		_, _ = fmt.Fprintln(s.logFile, time.Now().Format("2006-01-02 15:04:05")+" "+text)
 	}
 	s.mu.Unlock()
+	if s.onLog != nil {
+		s.onLog(line)
+	}
 	if s.onUpdate != nil {
 		s.onUpdate()
 	}

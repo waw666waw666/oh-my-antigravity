@@ -1,14 +1,20 @@
 """
-Defender-safe hardened release builder for AgyLauncher.exe:
+Defender-safe hardened release builder for AgyLauncher (Windows amd64 & Linux amd64/arm64):
   1. Regenerates embedded Win32 icon/manifest COFF (.syso) and fresh split-key SHA-256 CTR string vault.
   2. Stages a temporary Go build tree with opaque module name, package paths, and internal symbol names
      so .gopclntab / reflection tables expose no revealing business package/function/struct names,
      while keeping Go stdlib untouched so Windows Defender does not trigger garble false positives.
-  3. Builds with official `go build -trimpath -ldflags "-H=windowsgui -s -w -buildid="`.
-  4. Executes binary `--self-test` and scans the output PE bytes for zero plaintext leaks.
+  3. Builds with official `go build -trimpath` for requested target(s):
+       --target windows-amd64  (default; also supports legacy positional [output_exe])
+       --target linux-amd64
+       --target linux-arm64
+       --target all
+  4. Executes binary `--self-test` on matching host OS and scans output bytes for zero plaintext leaks.
 """
+import argparse
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
@@ -28,7 +34,6 @@ PKG_MAP = {
     "internal/vault": "internal/k8",
 }
 
-# Clean word-boundary identifier renames for business logic (avoids Win32/JSON struct tags)
 SYMBOL_MAP = {
     "ProcessPayload": "P01",
     "IsInitPath": "P02",
@@ -48,9 +53,11 @@ SYMBOL_MAP = {
     "EffectiveProxyURL": "H11",
     "DetectClientExe": "L01",
     "IsClientRunning": "L02",
+    "BuildShellExports": "L03",
     "buildChildEnv": "l03",
     "mergeWSLEnv": "l04",
     "wslVarBase": "l05",
+    "parseSingletonLockPID": "l06",
     "ProbeRemoteTLS": "U01",
     "ReadSystemProxy": "U02",
     "DialTunnel": "U03",
@@ -65,6 +72,9 @@ SYMBOL_MAP = {
     "IsLocalInterfaceIP": "U14",
     "dialHTTPConnect": "u04",
     "dialSOCKS5": "u05",
+    "readGnomeSystemProxy": "u06",
+    "readKDESystemProxy": "u07",
+    "parseKDEKioslaverc": "u08",
     "GetCertificateForHost": "C01",
     "EnsureCA": "C02",
     "StatusSnapshot": "S01",
@@ -75,13 +85,16 @@ SYMBOL_MAP = {
     "DiagRejected": "D05",
 }
 
+TARGETS = {
+    "windows-amd64": ("windows", "amd64", "AgyLauncher.exe"),
+    "linux-amd64": ("linux", "amd64", "agy-launcher-linux-amd64"),
+    "linux-arm64": ("linux", "arm64", "agy-launcher-linux-arm64"),
+}
+
 
 def transform_go_source(text: str) -> str:
-    # 1. Replace module & internal package import paths
     for old_pkg, new_pkg in PKG_MAP.items():
         text = text.replace(f'"agy-unlocker/{old_pkg}"', f'"app/{new_pkg}"')
-    # 2. Replace package declarations only if matched via directory rename? Keep Go package identifier matching short alias?
-    # Better: keep Go package names renamed consistently too!
     pkg_short = {
         "cert": "k1",
         "config": "k2",
@@ -94,9 +107,7 @@ def transform_go_source(text: str) -> str:
     }
     for old_p, new_p in pkg_short.items():
         text = re.sub(rf"^package {old_p}\b", f"package {new_p}", text, flags=re.MULTILINE)
-        text = re.sub(rf"\b{old_p}\.", f"{new_p}.", text)
-
-    # 3. Replace revealing Go identifiers (word-boundary safe)
+        text = re.sub(rf"(?<![\w\-/\"'])\b{old_p}\.", f"{new_p}.", text)
     for old_sym, new_sym in SYMBOL_MAP.items():
         text = re.sub(rf"\b{old_sym}\b", new_sym, text)
     return text
@@ -109,69 +120,90 @@ def run_step(cmd, cwd, env=None):
         sys.exit(res.returncode)
 
 
-def main():
-    out_exe = pathlib.Path(os.path.abspath(sys.argv[1])) if len(sys.argv) > 1 else (ROOT / "dist" / "AgyLauncher.exe").resolve()
-    out_exe.parent.mkdir(parents=True, exist_ok=True)
-    out_exe = out_exe.resolve()
+def stage_source(tmp: pathlib.Path, include_syso: bool) -> None:
+    (tmp / "go.mod").write_text("module app\n\ngo 1.23\n", encoding="utf-8")
 
-    # 1. Regenerate fresh .syso and fresh random-keyed vault
-    run_step([sys.executable, str(ROOT / "tools" / "gen_rsrc.py")], cwd=ROOT)
-    run_step([sys.executable, str(ROOT / "tools" / "gen_vault.py")], cwd=ROOT)
+    cmd_dst = tmp / "cmd" / "main"
+    cmd_dst.mkdir(parents=True, exist_ok=True)
+    for p in sorted((ROOT / "cmd" / "agy-unlocker").iterdir()):
+        if p.suffix == ".go" and not p.name.endswith("_test.go"):
+            (cmd_dst / p.name).write_text(transform_go_source(p.read_text(encoding="utf-8")), encoding="utf-8")
+        elif include_syso and p.suffix == ".syso":
+            shutil.copy2(p, cmd_dst / p.name)
 
-    # 2. Stage obfuscated source tree in temp dir
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="agy-rel-"))
+    for old_rel, new_rel in PKG_MAP.items():
+        src_dir = ROOT / old_rel
+        dst_dir = tmp / new_rel
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for idx, p in enumerate(sorted(src_dir.glob("*.go"))):
+            if p.name.endswith("_test.go"):
+                continue
+            obf_name = f"f_{idx:02d}_{abs(hash(p.name)) % 9000 + 1000}.go"
+            (dst_dir / obf_name).write_text(transform_go_source(p.read_text(encoding="utf-8")), encoding="utf-8")
+
+
+def can_run_native(goos: str, goarch: str) -> bool:
+    host_os = platform.system().lower()
+    machine = platform.machine().lower()
+    host_arch = "amd64" if machine in ("amd64", "x86_64") else ("arm64" if machine in ("arm64", "aarch64") else machine)
+    return host_os == goos and host_arch == goarch
+
+
+def build_target(target_name: str, out_override: str = "") -> pathlib.Path:
+    goos, goarch, default_name = TARGETS[target_name]
+    if out_override:
+        out_path = pathlib.Path(os.path.abspath(out_override))
+    else:
+        out_path = ROOT / "dist" / default_name
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path = out_path.resolve()
+
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"agy-{target_name}-"))
     try:
-        (tmp / "go.mod").write_text("module app\n\ngo 1.23\n", encoding="utf-8")
-
-        # Copy cmd/agy-unlocker -> cmd/main
-        cmd_dst = tmp / "cmd" / "main"
-        cmd_dst.mkdir(parents=True, exist_ok=True)
-        for p in (ROOT / "cmd" / "agy-unlocker").iterdir():
-            if p.suffix == ".go":
-                (cmd_dst / p.name).write_text(transform_go_source(p.read_text(encoding="utf-8")), encoding="utf-8")
-            elif p.suffix == ".syso":
-                shutil.copy2(p, cmd_dst / p.name)
-
-        # Copy and transform internal packages (skip *_test.go)
-        for old_rel, new_rel in PKG_MAP.items():
-            src_dir = ROOT / old_rel
-            dst_dir = tmp / new_rel
-            dst_dir.mkdir(parents=True, exist_ok=True)
-            for p in src_dir.glob("*.go"):
-                if p.name.endswith("_test.go"):
-                    continue
-                # Also obfuscate filenames so .gopclntab filename metadata leaks nothing
-                obf_name = f"f_{abs(hash(p.name)) % 9000 + 1000}.go"
-                (dst_dir / obf_name).write_text(transform_go_source(p.read_text(encoding="utf-8")), encoding="utf-8")
-
+        stage_source(tmp, include_syso=(goos == "windows"))
         env = os.environ.copy()
         env["CGO_ENABLED"] = "0"
-        env["GOOS"] = "windows"
-        env["GOARCH"] = "amd64"
-
+        env["GOOS"] = goos
+        env["GOARCH"] = goarch
+        ldflags = "-H=windowsgui -s -w -buildid=" if goos == "windows" else "-s -w -buildid="
         run_step(
-            [
-                "go", "build",
-                "-trimpath",
-                "-ldflags", "-H=windowsgui -s -w -buildid=",
-                "-o", str(out_exe),
-                "./cmd/main",
-            ],
+            ["go", "build", "-trimpath", "-ldflags", ldflags, "-o", str(out_path), "./cmd/main"],
             cwd=tmp,
             env=env,
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    # 3. Verify compiled binary passes Defender & executes --self-test cleanly
-    td = pathlib.Path(tempfile.mkdtemp(prefix="agy-st-"))
-    try:
-        run_step([str(out_exe), "--self-test", "--data-dir", str(td)], cwd=ROOT)
-    finally:
-        shutil.rmtree(td, ignore_errors=True)
+    if can_run_native(goos, goarch):
+        td = pathlib.Path(tempfile.mkdtemp(prefix="agy-st-"))
+        try:
+            run_step([str(out_path), "--self-test", "--data-dir", str(td)], cwd=ROOT)
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
 
-    # 4. Run zero-plaintext-leak binary audit
-    run_step([sys.executable, str(ROOT / "tools" / "audit_binary.py"), str(out_exe)], cwd=ROOT)
+    run_step([sys.executable, str(ROOT / "tools" / "audit_binary.py"), str(out_path)], cwd=ROOT)
+    return out_path
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build hardened AgyLauncher release binaries.")
+    parser.add_argument("output", nargs="?", default="", help="Optional output path (single-target mode)")
+    parser.add_argument(
+        "--target",
+        default="windows-amd64",
+        choices=["windows-amd64", "linux-amd64", "linux-arm64", "all"],
+        help="Build target platform (default: windows-amd64)",
+    )
+    args = parser.parse_args()
+
+    selected = list(TARGETS.keys()) if args.target == "all" else [args.target]
+    if "windows-amd64" in selected:
+        run_step([sys.executable, str(ROOT / "tools" / "gen_rsrc.py")], cwd=ROOT)
+    run_step([sys.executable, str(ROOT / "tools" / "gen_vault.py")], cwd=ROOT)
+
+    for target_name in selected:
+        override = args.output if len(selected) == 1 else ""
+        build_target(target_name, override)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+//go:build windows
+
 package ui
 
 import (
@@ -16,7 +18,7 @@ import (
 	"agy-unlocker/internal/upstream"
 )
 
-const MainWindowClass = "AgyDesktopLauncherWndV22"
+const MainWindowClass = "AgyDesktopLauncherWndV23"
 
 const (
 	baseClientW = 680
@@ -210,7 +212,7 @@ func (a *App) Run() error {
 	hwnd, _, createErr := procCreateWindowExW.Call(
 		wsExAppWindow,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.2.1"))),
+		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.3"))),
 		style,
 		uintptr((int32(scrW)-w)/2),
 		uintptr((int32(scrH)-h)/2),

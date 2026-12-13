@@ -6,72 +6,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
-	"unsafe"
 
 	"agy-unlocker/internal/config"
 	"agy-unlocker/internal/vault"
 )
 
-var (
-	modShell32       = syscall.NewLazyDLL("shell32.dll")
-	procShellExecute = modShell32.NewProc("ShellExecuteW")
-)
-
-func DetectClientExe(savedPath string) string {
-	dirName := vault.S(vault.KClientDirName)
-	exeName := vault.S(vault.KClientExeName)
-
-	candidates := []string{}
-	if strings.TrimSpace(savedPath) != "" {
-		candidates = append(candidates, strings.TrimSpace(savedPath))
-	}
-	if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
-		candidates = append(candidates, filepath.Join(localApp, "Programs", dirName, exeName))
-	}
-	if pf := os.Getenv("ProgramFiles"); pf != "" {
-		candidates = append(candidates, filepath.Join(pf, dirName, exeName))
-	}
-	if pfx86 := os.Getenv("ProgramFiles(x86)"); pfx86 != "" {
-		candidates = append(candidates, filepath.Join(pfx86, dirName, exeName))
-	}
-
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && !info.IsDir() {
-			return c
-		}
-	}
-	return ""
-}
-
-func IsClientRunning() bool {
-	appData := os.Getenv("APPDATA")
-	if appData == "" {
-		return false
-	}
-	lockFp := filepath.Join(appData, vault.S(vault.KClientDirName), vault.S(vault.KClientLockName))
-	if _, statErr := os.Stat(lockFp); statErr != nil {
-		return false
-	}
-	f, err := os.Open(lockFp)
-	if err == nil {
-		_ = f.Close()
-		return false
-	}
-	var pathErr *os.PathError
-	if errors.As(err, &pathErr) {
-		if errno, ok := pathErr.Err.(syscall.Errno); ok && errno == 32 {
-			return true
-		}
-	}
-	return false
-}
-
 func Launch(exePath, proxyURL, caCertPath string, settings config.Settings) error {
 	cleanExe := strings.TrimSpace(exePath)
 	if cleanExe == "" {
-		return errors.New("未找到客户端主程序，请点击“浏览”手动指定")
+		return errors.New("未找到客户端主程序，请手动指定客户端路径")
 	}
 	info, err := os.Stat(cleanExe)
 	if err != nil || info.IsDir() {
@@ -83,6 +28,26 @@ func Launch(exePath, proxyURL, caCertPath string, settings config.Settings) erro
 	cmd.Dir = filepath.Dir(cleanExe)
 	cmd.Env = env
 	return cmd.Start()
+}
+
+// BuildShellExports returns POSIX shell export commands for manual launch (e.g. --proxy-only on Linux).
+func BuildShellExports(proxyURL, caCertPath string, settings config.Settings) []string {
+	q := func(v string) string {
+		return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'"
+	}
+	lines := []string{
+		"export " + vault.S(vault.KEnvProxy) + "=" + q(proxyURL),
+		"export " + vault.S(vault.KEnvNoProxy) + "=" + q(vault.S(vault.KValNoProxy)),
+	}
+	if settings.CompatChannel {
+		lines = append(lines, "export "+vault.S(vault.KEnvNoAICode)+"='0'")
+	}
+	if settings.RelaxedCert {
+		lines = append(lines, "export "+vault.S(vault.KEnvStrictSSL)+"='false'")
+	} else {
+		lines = append(lines, "export "+vault.S(vault.KEnvCA)+"="+q(caCertPath))
+	}
+	return lines
 }
 
 func buildChildEnv(baseEnv []string, proxyURL, caCertPath string, settings config.Settings) []string {
@@ -100,6 +65,7 @@ func buildChildEnv(baseEnv []string, proxyURL, caCertPath string, settings confi
 		strings.ToUpper(kNoProxy): true,
 	}
 
+	wslEnabled := runtime.GOOS == "windows" && settings.WSLCompat
 	out := make([]string, 0, len(baseEnv)+6)
 	var existingWSLENV string
 	for _, kv := range baseEnv {
@@ -111,7 +77,7 @@ func buildChildEnv(baseEnv []string, proxyURL, caCertPath string, settings confi
 		if managed[strings.ToUpper(key)] {
 			continue
 		}
-		if settings.WSLCompat && strings.EqualFold(key, "WSLENV") {
+		if wslEnabled && strings.EqualFold(key, "WSLENV") {
 			existingWSLENV = kv[idx+1:]
 			continue
 		}
@@ -134,7 +100,7 @@ func buildChildEnv(baseEnv []string, proxyURL, caCertPath string, settings confi
 		out = append(out, kCA+"="+caCertPath)
 		wslRequired = append(wslRequired, kCA+"/pu")
 	}
-	if settings.WSLCompat {
+	if wslEnabled {
 		out = append(out, "WSLENV="+mergeWSLEnv(existingWSLENV, wslRequired))
 	}
 	return out
@@ -175,21 +141,4 @@ func wslVarBase(entry string) string {
 		return strings.ToUpper(strings.TrimSpace(entry[:idx]))
 	}
 	return strings.ToUpper(strings.TrimSpace(entry))
-}
-
-func ShellOpen(target string) error {
-	verb, err := syscall.UTF16PtrFromString("open")
-	if err != nil {
-		return err
-	}
-	file, err := syscall.UTF16PtrFromString(target)
-	if err != nil {
-		return err
-	}
-	const swShowNormal = 1
-	ret, _, _ := procShellExecute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), 0, 0, swShowNormal)
-	if ret <= 32 {
-		return fmt.Errorf("打开失败")
-	}
-	return nil
 }

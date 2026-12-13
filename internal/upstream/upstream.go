@@ -13,29 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"agy-unlocker/internal/config"
 	"agy-unlocker/internal/vault"
 )
-
-var (
-	modWinHTTP  = syscall.NewLazyDLL("winhttp.dll")
-	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
-
-	procGetIEProxyConfig = modWinHTTP.NewProc("WinHttpGetIEProxyConfigForCurrentUser")
-	procGlobalFree       = modKernel32.NewProc("GlobalFree")
-)
-
-type winHTTPCurrentUserIEProxyConfig struct {
-	AutoDetect    int32
-	AutoConfigURL *uint16
-	Proxy         *uint16
-	ProxyBypass   *uint16
-}
 
 // Resolved describes the selected outbound transport route.
 type Resolved struct {
@@ -49,42 +33,6 @@ func (r Resolved) Display() string {
 		return fmt.Sprintf("直连出站 (%s)", r.Source)
 	}
 	return fmt.Sprintf("%s (%s)", r.URL.String(), r.Source)
-}
-
-// ReadSystemProxy queries Windows WinHTTP current-user proxy settings.
-func ReadSystemProxy() *url.URL {
-	var cfg winHTTPCurrentUserIEProxyConfig
-	ret, _, _ := procGetIEProxyConfig.Call(uintptr(unsafe.Pointer(&cfg)))
-	defer func() {
-		if cfg.AutoConfigURL != nil {
-			procGlobalFree.Call(uintptr(unsafe.Pointer(cfg.AutoConfigURL)))
-		}
-		if cfg.Proxy != nil {
-			procGlobalFree.Call(uintptr(unsafe.Pointer(cfg.Proxy)))
-		}
-		if cfg.ProxyBypass != nil {
-			procGlobalFree.Call(uintptr(unsafe.Pointer(cfg.ProxyBypass)))
-		}
-	}()
-	if ret == 0 || cfg.Proxy == nil {
-		return nil
-	}
-	raw := utf16PtrToString(cfg.Proxy)
-	return parseProxySpec(raw)
-}
-
-func utf16PtrToString(p *uint16) string {
-	if p == nil {
-		return ""
-	}
-	end := unsafe.Pointer(p)
-	n := 0
-	for *(*uint16)(end) != 0 && n < 4096 {
-		end = unsafe.Pointer(uintptr(end) + 2)
-		n++
-	}
-	slice := unsafe.Slice(p, n)
-	return syscall.UTF16ToString(slice)
 }
 
 func parseProxySpec(spec string) *url.URL {
@@ -162,18 +110,34 @@ func Resolve(settings config.Settings, activeListenPort int) Resolved {
 		}
 		return Resolved{Mode: "direct", Source: "手动配置无效/已回退直连"}
 	default:
-		if sysU := ReadSystemProxy(); sysU != nil && !isSelfLoop(sysU, activeListenPort) {
-			return classifyURL(sysU, "Windows 系统代理")
-		}
-		for _, envKey := range []string{"AGY_UPSTREAM_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-			if val := strings.TrimSpace(os.Getenv(envKey)); val != "" {
-				if u := normalizeProxyURL(val, "http"); u != nil && !isSelfLoop(u, activeListenPort) {
-					return classifyURL(u, "环境变量:"+envKey)
-				}
+		if runtime.GOOS != "windows" {
+			if r, ok := resolveEnvProxy(activeListenPort); ok {
+				return r
 			}
+			if sysU := ReadSystemProxy(); sysU != nil && !isSelfLoop(sysU, activeListenPort) {
+				return classifyURL(sysU, systemProxySourceName())
+			}
+			return Resolved{Mode: "direct", Source: "自动探测(当前无系统代理)"}
+		}
+		if sysU := ReadSystemProxy(); sysU != nil && !isSelfLoop(sysU, activeListenPort) {
+			return classifyURL(sysU, systemProxySourceName())
+		}
+		if r, ok := resolveEnvProxy(activeListenPort); ok {
+			return r
 		}
 		return Resolved{Mode: "direct", Source: "自动探测(当前无系统代理)"}
 	}
+}
+
+func resolveEnvProxy(activeListenPort int) (Resolved, bool) {
+	for _, envKey := range []string{"AGY_UPSTREAM_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		if val := strings.TrimSpace(os.Getenv(envKey)); val != "" {
+			if u := normalizeProxyURL(val, "http"); u != nil && !isSelfLoop(u, activeListenPort) {
+				return classifyURL(u, "环境变量:"+envKey), true
+			}
+		}
+	}
+	return Resolved{}, false
 }
 
 func classifyURL(u *url.URL, source string) Resolved {

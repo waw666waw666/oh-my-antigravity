@@ -1,17 +1,15 @@
 package upstream
 
 import (
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf16"
 
@@ -20,6 +18,9 @@ import (
 
 // DetectWSLHostIPs returns unique active IPv4 addresses bound to WSL virtual adapters on Windows.
 func DetectWSLHostIPs() []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
@@ -89,6 +90,9 @@ func IsLocalInterfaceIP(ipStr string) bool {
 
 // IsWSLMirroredMode reports whether %USERPROFILE%\.wslconfig configures mirrored networking.
 func IsWSLMirroredMode() bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return false
@@ -169,6 +173,9 @@ func ParseWSLMirroredConfig(content string) bool {
 
 // DetectConfiguredWSLDistro returns the active WSL distro configured for the client, if any.
 func DetectConfiguredWSLDistro() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
 	if envDistro := strings.TrimSpace(os.Getenv(vault.S(vault.KEnvWSLDistro))); envDistro != "" {
 		return envDistro
 	}
@@ -215,35 +222,6 @@ func ParseProcNetRouteGateway(routeText string) string {
 		return ip.String()
 	}
 	return ""
-}
-
-// ProbeWSLGatewayIP queries the WSL distro's /proc/net/route to dynamically discover the Windows host gateway IP.
-func ProbeWSLGatewayIP(distro string, timeout time.Duration) string {
-	distro = strings.TrimSpace(distro)
-	if distro == "" {
-		return ""
-	}
-	sysRoot := os.Getenv("SystemRoot")
-	if sysRoot == "" {
-		sysRoot = `C:\Windows`
-	}
-	wslExe := filepath.Join(sysRoot, "System32", "wsl.exe")
-	if info, err := os.Stat(wslExe); err != nil || info.IsDir() {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, wslExe, "-d", distro, "--exec", "sh", "-c", "cat /proc/net/route 2>/dev/null")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	gw := ParseProcNetRouteGateway(string(out))
-	if gw == "" || !IsLocalInterfaceIP(gw) {
-		return ""
-	}
-	return gw
 }
 
 // CanDialTCP performs a brief local dial check to verify an address is reachable from Windows.

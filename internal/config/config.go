@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 )
 
@@ -37,7 +38,7 @@ func DefaultSettings() Settings {
 		ManualUpstream:   "http://127.0.0.1:7890",
 		RelaxedCert:      false,
 		CompatChannel:    true,
-		WSLCompat:        true,
+		WSLCompat:        runtime.GOOS == "windows",
 		MinimizeToTray:   true,
 	}
 }
@@ -55,6 +56,21 @@ func ResolveDataDir() (string, error) {
 		if info, statErr := os.Stat(portableDir); statErr == nil && info.IsDir() {
 			return portableDir, nil
 		}
+	}
+	if runtime.GOOS != "windows" {
+		cfgBase := os.Getenv("XDG_CONFIG_HOME")
+		if cfgBase == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", err
+			}
+			cfgBase = filepath.Join(home, ".config")
+		}
+		dir := filepath.Join(cfgBase, "agy-launcher")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", err
+		}
+		return dir, nil
 	}
 	appData := os.Getenv("APPDATA")
 	if appData == "" {
