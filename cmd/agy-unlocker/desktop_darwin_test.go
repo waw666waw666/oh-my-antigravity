@@ -16,12 +16,25 @@ import (
 func TestWriteMacOSAppBundle(t *testing.T) {
 	appsDir := t.TempDir()
 	fakeExe := filepath.Join(appsDir, "agy launcher's bin")
+	fakeBody := []byte("fake-macho-binary-content")
+	if err := os.WriteFile(fakeExe, fakeBody, 0o755); err != nil {
+		t.Fatalf("write fake exe: %v", err)
+	}
+
 	appDir, err := writeMacOSAppBundle(appsDir, fakeExe, config.LogoPNG())
 	if err != nil {
 		t.Fatalf("writeMacOSAppBundle failed: %v", err)
 	}
 	if filepath.Base(appDir) != "AgyLauncher.app" {
 		t.Fatalf("unexpected bundle dir: %s", appDir)
+	}
+
+	plistRaw, err := os.ReadFile(filepath.Join(appDir, "Contents", "Info.plist"))
+	if err != nil {
+		t.Fatalf("read Info.plist: %v", err)
+	}
+	if !strings.Contains(string(plistRaw), "<string>agy-launcher</string>") {
+		t.Fatalf("Info.plist should point CFBundleExecutable to agy-launcher:\n%s", string(plistRaw))
 	}
 
 	icns, err := os.ReadFile(filepath.Join(appDir, "Contents", "Resources", "AppIcon.icns"))
@@ -38,11 +51,24 @@ func TestWriteMacOSAppBundle(t *testing.T) {
 		t.Fatalf("ICNS payload does not match embedded PNG")
 	}
 
-	launchRaw, err := os.ReadFile(filepath.Join(appDir, "Contents", "MacOS", "launch"))
+	binPath := filepath.Join(appDir, "Contents", "MacOS", "agy-launcher")
+	gotBin, err := os.ReadFile(binPath)
 	if err != nil {
-		t.Fatalf("read launch script: %v", err)
+		t.Fatalf("read bundled binary: %v", err)
 	}
-	if !strings.Contains(string(launchRaw), "osascript") || !strings.Contains(string(launchRaw), "quoted form of binPath") {
-		t.Fatalf("unexpected launch script:\n%s", string(launchRaw))
+	if !bytes.Equal(gotBin, fakeBody) {
+		t.Fatalf("bundled binary mismatch")
+	}
+	fi, err := os.Stat(binPath)
+	if err != nil {
+		t.Fatalf("stat bundled binary: %v", err)
+	}
+	if fi.Mode()&0o111 == 0 {
+		t.Fatalf("bundled binary is not executable: mode=%v", fi.Mode())
+	}
+
+	// Re-installing from the already-bundled binary must succeed in-place.
+	if _, err := writeMacOSAppBundle(appsDir, binPath, config.LogoPNG()); err != nil {
+		t.Fatalf("in-place reinstall failed: %v", err)
 	}
 }

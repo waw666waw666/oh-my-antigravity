@@ -29,7 +29,7 @@
 
 ## 二、核心特点
 
-- **跨平台单文件即下即用**：仅需在 [Releases](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载对应系统的单文件（Windows `AgyLauncher.exe` / macOS `agy-launcher-darwin-arm64` & `darwin-amd64` / Linux `agy-launcher-linux-amd64` & `linux-arm64`），无需安装 Node.js、Python 或 GTK/Qt 运行库。
+- **跨平台单文件即下即用**：仅需在 [Releases](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载对应系统的版本（Windows `AgyLauncher.exe` / macOS `AgyLauncher-darwin-arm64.zip` & `darwin-amd64.zip` 解压即得 `AgyLauncher.app` / Linux `agy-launcher-linux-amd64` & `linux-arm64`），无需安装 Node.js、Python 或 GTK/Qt 运行库。
 - **零改包、抗升级**：通过原版客户端原生环境变量启动本地转发通道与独立本地证书，完全不改动官方 `Antigravity`、`app.asar` 或系统证书库。
 - **网络自适应**：Windows 自动跟随 WinHTTP 系统代理；macOS 自动通过 `scutil --proxy` 跟随系统代理；Linux 自动读取环境变量（`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`）与 GNOME (`gsettings`) / KDE (`kioslaverc`) 桌面代理，并支持手动指定 `HTTP` / `SOCKS5` 上游或直连。
 - **原生兼容 WSL 2（NAT 与镜像网络）**：默认开启 **“WSL 兼容模式”**，自动绑定宿主机 WSL 虚拟网卡并通过 `WSLENV` 透传代理通道与 `/mnt/...` 证书路径（同时兼容 `.wslconfig` `networkingMode=mirrored`），切换 Antigravity 至 WSL 模式后同样生效。
@@ -40,16 +40,16 @@
 
 ## 三、下载与使用教程
 
-### 第 1 步：下载程序（`v2.4.0`）
+### 第 1 步：下载程序（`v2.4.1`）
 前往本仓库的 [Releases 页面](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 或直接点击下方直链下载对应平台版本：
 
 | 平台 | 文件 | SHA-256 |
 | :--- | :--- | :--- |
-| Windows (`amd64` 桌面版) | [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/AgyLauncher.exe) | `0EEB8AF52BDF0DD59CB0C52202A1D54C3D5DCE84FA11B4559F490800D587CF7D` |
-| macOS (Apple Silicon `arm64`) | [`agy-launcher-darwin-arm64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-darwin-arm64) | `25BA48BE67F4E4A55E38B1624DA9E739257370499FDBC585E053C226E2F778AA` |
-| macOS (Intel `amd64`) | [`agy-launcher-darwin-amd64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-darwin-amd64) | `8CC91E1208AC8E819CCB27B6CBC841A7E17FD5C2A705D020E8D4FB0BBE4FDA21` |
-| Linux Desktop (`amd64`) | [`agy-launcher-linux-amd64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-linux-amd64) | `84B7CBCE95F179CB332C2D43FAC08255137CB9EDDDEB39BA82AB8408E11EF4E9` |
-| Linux Desktop (`arm64`) | [`agy-launcher-linux-arm64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-linux-arm64) | `7AD05483DFDD1E188B2831EEB15158C224EC7740E095A9287410C545ED6370B9` |
+| Windows (`amd64` 桌面版) | [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.1/AgyLauncher.exe) | `A45340CED17B03C9D2C7399E432007BAEF1563A23C778AE43E0C960DBDC7A3D8` |
+| macOS (Apple Silicon `arm64` `.app` 压缩包) | [`AgyLauncher-darwin-arm64.zip`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.1/AgyLauncher-darwin-arm64.zip) | `EA5971466D20A75BE5FD5CB76566F551F97080DDCC2DD5D3A40962AF024AB78A` |
+| macOS (Intel `amd64` `.app` 压缩包) | [`AgyLauncher-darwin-amd64.zip`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.1/AgyLauncher-darwin-amd64.zip) | `33F5E15D0035541EE588DEAA9FF93804568A153F901665116383A6DAE758CC68` |
+| Linux Desktop (`amd64`) | [`agy-launcher-linux-amd64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.1/agy-launcher-linux-amd64) | `6A1142730786FE6D046D1D1787993F9C0E02A1675738F5E69092794AB0A75295` |
+| Linux Desktop (`arm64`) | [`agy-launcher-linux-arm64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.1/agy-launcher-linux-arm64) | `8971284C3FB929EFD08DEDD5C40452A46AD19F116351FDFAAAF6694562E1A473` |
 
 ### 第 2 步：先退出已在运行的 Antigravity（重要）
 由于 Antigravity 客户端自带单实例保护机制，**如果之前直接打开了 Antigravity，请先完全关闭所有 Antigravity 窗口**，再由本启动助手重新拉起，否则代理配置不会注入到后台语言服务。
@@ -80,17 +80,20 @@ chmod +x ./agy-launcher-linux-amd64
   - `--install-desktop`：在 `~/.local/share/applications/agy-launcher.desktop` 创建 Linux 桌面应用快捷方式（并安装应用图标）。
 
 **macOS 桌面端（Apple Silicon `arm64` / Intel `amd64`）**：
-```bash
-# 首次运行需移除 macOS 隔离属性并赋予可执行权限
-xattr -d com.apple.quarantine ./agy-launcher-darwin-arm64
-chmod +x ./agy-launcher-darwin-arm64
-./agy-launcher-darwin-arm64
-```
-- 常用参数：
+1. 根据芯片架构下载 `AgyLauncher-darwin-arm64.zip`（M1/M2/M3/M4）或 `AgyLauncher-darwin-amd64.zip`（Intel），在访达中双击解压得到带图标的 **`AgyLauncher.app`**（可拖入「应用程序 / `/Applications`」）；
+2. 双击 **`AgyLauncher.app`** 启动（会自动弹出终端窗口显示实时流程日志并拉起 Antigravity）；
+3. 若首次打开提示 **“无法验证开发者 / 已损坏”**（未签名应用触发 macOS Gatekeeper 隔离），打开终端执行一次以下命令移除隔离属性后即可正常双击：
+   ```bash
+   xattr -cr ~/Downloads/AgyLauncher.app   # 若已移至应用程序目录，改为 /Applications/AgyLauncher.app
+   ```
+- 高级命令行参数（如需自定义参数，可直接调用包内可执行文件）：
+  ```bash
+  /Applications/AgyLauncher.app/Contents/MacOS/agy-launcher --probe --upstream auto
+  ```
   - `--client /Applications/Antigravity.app`：指定 macOS 版 Antigravity 路径（支持直接传 `.app` 包或内部二进制路径，默认自动识别 `/Applications/Antigravity.app` 与 `~/Applications/Antigravity.app`）；
   - `--upstream auto`（自动通过 `scutil --proxy` 读取系统代理）/ `http://127.0.0.1:7890` / `socks5://...` / `direct`；
   - `--probe` / `--relaxed-cert` / `--proxy-only`：与 Linux 端一致；
-  - `--install-app`：在 `~/Applications/AgyLauncher.app` 生成带图标的 macOS 启动应用，后续可直接从启动台 / Spotlight 双击运行。
+  - `--install-app`：在 `~/Applications/AgyLauncher.app` 生成独立副本应用。
 
 ---
 

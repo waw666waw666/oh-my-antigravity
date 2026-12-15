@@ -241,6 +241,7 @@ func TestStageTree_RealRepoInvariants(t *testing.T) {
 		`agy-launcher.desktop`:           false,
 		`"scutil"`:                       false,
 		`AppIcon.icns`:                   false,
+		`"launch.command"`:               false,
 	}
 
 	fset := token.NewFileSet()

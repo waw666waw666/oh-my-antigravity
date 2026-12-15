@@ -21,6 +21,9 @@ import (
 )
 
 func main() {
+	cleanedArgs, hadPSN := stripMacOSLaunchArgs(os.Args)
+	os.Args = cleanedArgs
+
 	platformLabel := "Linux Desktop"
 	clientHint := "Linux Antigravity executable path (e.g. /usr/bin/antigravity or *.AppImage)"
 	clientExample := "/path/to/antigravity"
@@ -40,6 +43,7 @@ func main() {
 		runProbe       = flag.Bool("probe", false, "Probe upstream TLS latency on startup")
 		installDesktop = flag.Bool("install-desktop", false, "Install desktop shortcut (Linux .desktop / macOS ~/Applications/AgyLauncher.app)")
 		installApp     = flag.Bool("install-app", false, "Install macOS ~/Applications/AgyLauncher.app shortcut (alias of --install-desktop)")
+		noTerminal     = flag.Bool("no-terminal", false, "Run directly without auto-opening macOS Terminal window when launched from .app")
 		selfTest       = flag.Bool("self-test", false, "Run non-interactive self-check and exit 0")
 		dataDir        = flag.String("data-dir", "", "Custom data directory (portable ./data also supported)")
 	)
@@ -61,6 +65,10 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("已创建桌面快捷方式:", entryPath)
+		return
+	}
+
+	if relaunchInMacOSTerminalIfNeeded(*dataDir, hadPSN, *noTerminal, *proxyOnly, cleanedArgs[1:]) {
 		return
 	}
 

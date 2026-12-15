@@ -10,6 +10,10 @@ import (
 	"agy-unlocker/internal/config"
 )
 
+func relaunchInMacOSTerminalIfNeeded(_ string, _, _, _ bool, _ []string) bool {
+	return false
+}
+
 func writeDesktopShortcut() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
