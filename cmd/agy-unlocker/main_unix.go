@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -21,15 +21,25 @@ import (
 )
 
 func main() {
+	platformLabel := "Linux Desktop"
+	clientHint := "Linux Antigravity executable path (e.g. /usr/bin/antigravity or *.AppImage)"
+	clientExample := "/path/to/antigravity"
+	if runtime.GOOS == "darwin" {
+		platformLabel = "macOS"
+		clientHint = "macOS Antigravity app or binary path (e.g. /Applications/Antigravity.app)"
+		clientExample = "/Applications/Antigravity.app"
+	}
+
 	var (
-		clientPath     = flag.String("client", "", "Linux Antigravity executable path (e.g. /usr/bin/antigravity or *.AppImage)")
+		clientPath     = flag.String("client", "", clientHint)
 		upstreamArg    = flag.String("upstream", "", "Upstream proxy: auto, direct, http://host:port, or socks5://host:port")
 		listenPort     = flag.Int("port", 0, "Preferred local listen port (default 50100, auto-fallback on conflict)")
 		relaxedCert    = flag.Bool("relaxed-cert", false, "Enable relaxed TLS certificate mode")
 		noCompat       = flag.Bool("no-compat", false, "Disable standard compatibility channel flag")
 		proxyOnly      = flag.Bool("proxy-only", false, "Start local gateway only without launching Antigravity")
 		runProbe       = flag.Bool("probe", false, "Probe upstream TLS latency on startup")
-		installDesktop = flag.Bool("install-desktop", false, "Install ~/.local/share/applications/agy-launcher.desktop shortcut")
+		installDesktop = flag.Bool("install-desktop", false, "Install desktop shortcut (Linux .desktop / macOS ~/Applications/AgyLauncher.app)")
+		installApp     = flag.Bool("install-app", false, "Install macOS ~/Applications/AgyLauncher.app shortcut (alias of --install-desktop)")
 		selfTest       = flag.Bool("self-test", false, "Run non-interactive self-check and exit 0")
 		dataDir        = flag.String("data-dir", "", "Custom data directory (portable ./data also supported)")
 	)
@@ -44,8 +54,8 @@ func main() {
 		return
 	}
 
-	if *installDesktop {
-		entryPath, err := writeLinuxDesktopEntry()
+	if *installDesktop || *installApp {
+		entryPath, err := writeDesktopShortcut()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "创建桌面快捷方式失败:", err)
 			os.Exit(1)
@@ -55,7 +65,7 @@ func main() {
 	}
 
 	fmt.Println("======================================================")
-	fmt.Println("  Antigravity 启动助手 v2.3 (Linux Desktop)")
+	fmt.Printf("  Antigravity 启动助手 v2.4 (%s)\n", platformLabel)
 	fmt.Println("  学AI和技术加QQ群：971026075")
 	fmt.Println("======================================================")
 
@@ -142,7 +152,7 @@ func main() {
 	} else {
 		exePath := launcher.DetectClientExe(cfg.ClientPath)
 		if exePath == "" {
-			gw.AppendUserLog("[启动] 未自动找到 Linux 版 Antigravity 可执行文件，请使用 --client /path/to/antigravity 指定路径")
+			gw.AppendUserLog(fmt.Sprintf("[启动] 未自动找到 %s 版 Antigravity 可执行文件，请使用 --client %s 指定路径", platformLabel, clientExample))
 			fmt.Println("也可手动在终端执行以下环境变量后启动客户端：")
 			for _, line := range launcher.BuildShellExports(proxyURL, ca.CertPath, cfg) {
 				fmt.Println("  " + line)
@@ -195,33 +205,4 @@ func runSelfTest(customDir string) error {
 		return fmt.Errorf("invalid listen port %d", gw.Port())
 	}
 	return nil
-}
-
-func writeLinuxDesktopEntry() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	exe, _ = filepath.Abs(exe)
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	appsDir := filepath.Join(home, ".local", "share", "applications")
-	if err := os.MkdirAll(appsDir, 0o755); err != nil {
-		return "", err
-	}
-	entryPath := filepath.Join(appsDir, "agy-launcher.desktop")
-	content := fmt.Sprintf(`[Desktop Entry]
-Type=Application
-Name=Antigravity 启动助手
-Comment=Antigravity Desktop Launcher & Local Gateway
-Exec="%s"
-Terminal=true
-Categories=Development;Utility;
-`, exe)
-	if err := os.WriteFile(entryPath, []byte(content), 0o644); err != nil {
-		return "", err
-	}
-	return entryPath, nil
 }

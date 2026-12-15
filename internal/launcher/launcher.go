@@ -14,7 +14,7 @@ import (
 )
 
 func Launch(exePath, proxyURL, caCertPath string, settings config.Settings) error {
-	cleanExe := strings.TrimSpace(exePath)
+	cleanExe := resolveLaunchPath(strings.TrimSpace(exePath))
 	if cleanExe == "" {
 		return errors.New("未找到客户端主程序，请手动指定客户端路径")
 	}

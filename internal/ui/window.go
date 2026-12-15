@@ -50,6 +50,9 @@ type App struct {
 	hInst       uintptr
 	hwnd        uintptr
 	hIcon       uintptr
+	hIconSm     uintptr
+	logoBmp     uintptr
+	logoSize    int32
 	canvasBrush uintptr
 	cardBrush   uintptr
 	inputBrush  uintptr
@@ -174,12 +177,13 @@ func (a *App) Run() error {
 	activeApp = a
 	a.hInst, _, _ = procGetModuleHandleW.Call(0)
 	a.hIcon = LoadEmbeddedAppIcon()
+	a.hIconSm = LoadEmbeddedSmallIcon()
 	a.canvasBrush, _, _ = procCreateSolidBrush.Call(colCanvas)
 	a.cardBrush, _, _ = procCreateSolidBrush.Call(colCard)
 	a.inputBrush, _, _ = procCreateSolidBrush.Call(colInputBg)
 
 	defer func() {
-		for _, obj := range []uintptr{a.canvasBrush, a.cardBrush, a.inputBrush, a.fontTitle, a.fontSection, a.fontRegular, a.fontBold, a.fontSmall} {
+		for _, obj := range []uintptr{a.logoBmp, a.canvasBrush, a.cardBrush, a.inputBrush, a.fontTitle, a.fontSection, a.fontRegular, a.fontBold, a.fontSmall} {
 			if obj != 0 {
 				procDeleteObject.Call(obj)
 			}
@@ -195,7 +199,7 @@ func (a *App) Run() error {
 		Cursor:     cursor,
 		Background: a.canvasBrush,
 		ClassName:  className,
-		IconSm:     a.hIcon,
+		IconSm:     a.hIconSm,
 	}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 
@@ -212,7 +216,7 @@ func (a *App) Run() error {
 	hwnd, _, createErr := procCreateWindowExW.Call(
 		wsExAppWindow,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.3"))),
+		uintptr(unsafe.Pointer(u16("Antigravity 启动助手 v2.4"))),
 		style,
 		uintptr((int32(scrW)-w)/2),
 		uintptr((int32(scrH)-h)/2),
@@ -439,11 +443,11 @@ func (a *App) paintCanvas(hwnd uintptr) {
 
 	_, _, _ = procFillRect.Call(hdc, uintptr(unsafe.Pointer(&ps.RcPaint)), a.canvasBrush)
 
-	// Header accent bar + Title + Top-corner notice
-	drawRoundBox(hdc, a.px(18), a.px(16), a.px(23), a.px(54), a.px(4), colBtnPrimary, colBtnPrimary)
-	rcTitle := rect{Left: a.px(32), Top: a.px(13), Right: a.px(460), Bottom: a.px(37)}
+	// Header brand logo + Title + Top-corner notice
+	a.drawHeaderLogo(hdc)
+	rcTitle := rect{Left: a.px(66), Top: a.px(13), Right: a.px(464), Bottom: a.px(37)}
 	drawTextRect(hdc, "Antigravity 启动助手", &rcTitle, a.fontTitle, colTextPrimary, dtLeft|dtVCenter|dtSingleLine)
-	rcSub := rect{Left: a.px(32), Top: a.px(38), Right: a.px(468), Bottom: a.px(57)}
+	rcSub := rect{Left: a.px(66), Top: a.px(38), Right: a.px(468), Bottom: a.px(57)}
 	drawTextRect(hdc, "学AI和技术加QQ群：971026075", &rcSub, a.fontRegular, colAccentBlue, dtLeft|dtVCenter|dtSingleLine)
 
 	// Right header live pill
@@ -662,7 +666,10 @@ func (a *App) addTrayIcon() {
 	nid.ID = 1
 	nid.Flags = nifMessage | nifIcon | nifTip
 	nid.CallbackMessage = wmAppTray
-	nid.Icon = a.hIcon
+	nid.Icon = a.hIconSm
+	if nid.Icon == 0 {
+		nid.Icon = a.hIcon
+	}
 	tip, _ := syscall.UTF16FromString(fmt.Sprintf("Antigravity 启动助手 (:%d)", a.gateway.Port()))
 	copy(nid.Tip[:], tip)
 	ret, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))

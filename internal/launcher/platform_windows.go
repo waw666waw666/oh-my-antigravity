@@ -68,6 +68,10 @@ func IsClientRunning() bool {
 	return false
 }
 
+func resolveLaunchPath(exePath string) string {
+	return exePath
+}
+
 func ShellOpen(target string) error {
 	verb, err := syscall.UTF16PtrFromString("open")
 	if err != nil {

@@ -57,6 +57,17 @@ func ResolveDataDir() (string, error) {
 			return portableDir, nil
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir := filepath.Join(home, "Library", "Application Support", "AgyLauncher")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", err
+		}
+		return dir, nil
+	}
 	if runtime.GOOS != "windows" {
 		cfgBase := os.Getenv("XDG_CONFIG_HOME")
 		if cfgBase == "" {

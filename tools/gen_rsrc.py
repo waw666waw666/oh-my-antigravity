@@ -1,10 +1,13 @@
 """
-Generates rsrc_windows_amd64.syso (COFF AMD64 .rsrc object) embedding:
-  1. RT_ICON (3) + RT_GROUP_ICON (14): crisp 64x64 & 32x32 32-bit RGBA app icon
-  2. RT_MANIFEST (24, ID 1): Common-Controls v6 visual styles + PerMonitorV2 High-DPI
-Zero external tools (no windres/rc.exe required).
+Generates:
+  1. cmd/agy-unlocker/rsrc_windows_amd64.syso (COFF AMD64 .rsrc object) embedding:
+     - RT_ICON (3) + RT_GROUP_ICON (14): 256x256 PNG + 64/48/32/16 32-bit BGRA DIB icons
+     - RT_MANIFEST (24, ID 1): Common-Controls v6 visual styles + PerMonitorV2 High-DPI
+  2. internal/config/logo_data.go: deterministic embedded 256x256 RGBA PNG of assets/logo.png
+     shared by the Windows GDI header logo and Linux --install-desktop icon.
+
+Zero external Python packages required (Python 3 stdlib only).
 """
-import math
 import pathlib
 import struct
 import zlib
@@ -35,70 +38,208 @@ MANIFEST_XML = b"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 
-def make_png_icon(size: int) -> bytes:
-    """Render a clean anti-aliased rounded-square blue/cyan shield-'A' icon as PNG bytes."""
+def _paeth(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def decode_png_rgba(png_bytes: bytes) -> tuple[int, int, bytearray]:
+    """Decode an 8-bit RGB or RGBA non-interlaced PNG into raw RGBA bytes."""
+    if png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("invalid PNG signature")
+
+    pos = 8
+    width = height = bit_depth = color_type = interlace = 0
+    idat_parts = []
+    while pos < len(png_bytes):
+        length, tag = struct.unpack(">I4s", png_bytes[pos : pos + 8])
+        payload = png_bytes[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if tag == b"IHDR":
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", payload)
+            if bit_depth != 8 or color_type not in (2, 6) or comp != 0 or filt != 0 or interlace != 0:
+                raise ValueError(f"unsupported PNG format: depth={bit_depth} color={color_type} interlace={interlace}")
+        elif tag == b"IDAT":
+            idat_parts.append(payload)
+        elif tag == b"IEND":
+            break
+
+    raw = zlib.decompress(b"".join(idat_parts))
+    bpp = 4 if color_type == 6 else 3
+    stride = width * bpp
+    recon = bytearray(height * stride)
+
+    src = 0
+    for y in range(height):
+        ftype = raw[src]
+        src += 1
+        row_off = y * stride
+        prev_off = (y - 1) * stride
+        for x in range(stride):
+            val = raw[src]
+            src += 1
+            a = recon[row_off + x - bpp] if x >= bpp else 0
+            b = recon[prev_off + x] if y > 0 else 0
+            c = recon[prev_off + x - bpp] if (y > 0 and x >= bpp) else 0
+            if ftype == 0:
+                recon[row_off + x] = val
+            elif ftype == 1:
+                recon[row_off + x] = (val + a) & 0xFF
+            elif ftype == 2:
+                recon[row_off + x] = (val + b) & 0xFF
+            elif ftype == 3:
+                recon[row_off + x] = (val + ((a + b) >> 1)) & 0xFF
+            elif ftype == 4:
+                recon[row_off + x] = (val + _paeth(a, b, c)) & 0xFF
+            else:
+                raise ValueError(f"unsupported PNG filter type {ftype}")
+
+    if bpp == 4:
+        return width, height, recon
+
+    rgba = bytearray(width * height * 4)
+    for i in range(width * height):
+        rgba[i * 4 : i * 4 + 3] = recon[i * 3 : i * 3 + 3]
+        rgba[i * 4 + 3] = 255
+    return width, height, rgba
+
+
+def resize_rgba_premultiplied(
+    src_w: int, src_h: int, src_rgba: bytearray, dst_w: int, dst_h: int
+) -> bytearray:
+    """High-quality premultiplied-alpha area-averaging downsampler (or bilinear upsampler)."""
+    if src_w == dst_w and src_h == dst_h:
+        return bytearray(src_rgba)
+
+    # Pre-build premultiplied float buffers for fast inner loops.
+    total_src = src_w * src_h
+    pr = [0.0] * total_src
+    pg = [0.0] * total_src
+    pb = [0.0] * total_src
+    pa = [0.0] * total_src
+    for idx in range(total_src):
+        o = idx * 4
+        a = src_rgba[o + 3] / 255.0
+        pa[idx] = a
+        if a > 0.0:
+            pr[idx] = src_rgba[o] * a
+            pg[idx] = src_rgba[o + 1] * a
+            pb[idx] = src_rgba[o + 2] * a
+
+    out = bytearray(dst_w * dst_h * 4)
+    sx_scale = src_w / float(dst_w)
+    sy_scale = src_h / float(dst_h)
+
+    for dy in range(dst_h):
+        sy0 = dy * sy_scale
+        sy1 = (dy + 1) * sy_scale
+        iy0 = max(0, int(sy0))
+        iy1 = min(src_h - 1, int(sy1 - 1e-9) if sy1 > sy0 else iy0)
+        y_weights = []
+        for sy in range(iy0, iy1 + 1):
+            wy = min(sy1, sy + 1.0) - max(sy0, float(sy))
+            if wy > 0.0:
+                y_weights.append((sy * src_w, wy))
+
+        for dx in range(dst_w):
+            sx0 = dx * sx_scale
+            sx1 = (dx + 1) * sx_scale
+            ix0 = max(0, int(sx0))
+            ix1 = min(src_w - 1, int(sx1 - 1e-9) if sx1 > sx0 else ix0)
+
+            acc_r = acc_g = acc_b = acc_a = acc_w = 0.0
+            for sy_off, wy in y_weights:
+                for sx in range(ix0, ix1 + 1):
+                    wx = min(sx1, sx + 1.0) - max(sx0, float(sx))
+                    w = wx * wy
+                    if w <= 0.0:
+                        continue
+                    sidx = sy_off + sx
+                    acc_r += pr[sidx] * w
+                    acc_g += pg[sidx] * w
+                    acc_b += pb[sidx] * w
+                    acc_a += pa[sidx] * w
+                    acc_w += w
+
+            d_off = (dy * dst_w + dx) * 4
+            if acc_w > 0.0 and acc_a > 1e-6:
+                out_a = acc_a / acc_w
+                r = int(round(acc_r / acc_a))
+                g = int(round(acc_g / acc_a))
+                b = int(round(acc_b / acc_a))
+                a_byte = int(round(out_a * 255.0))
+                out[d_off] = max(0, min(255, r))
+                out[d_off + 1] = max(0, min(255, g))
+                out[d_off + 2] = max(0, min(255, b))
+                out[d_off + 3] = max(0, min(255, a_byte))
+
+    return out
+
+
+def encode_png_rgba(w: int, h: int, rgba: bytearray) -> bytes:
+    """Encode raw RGBA bytes as an 8-bit RGBA PNG using Sub filtering."""
+    stride = w * 4
     rows = []
-    cx = (size - 1) / 2.0
-    cy = (size - 1) / 2.0
-    rad = size * 0.44
-    corner = size * 0.22
-
-    for y in range(size):
-        row = bytearray([0])  # filter type 0
-        for x in range(size):
-            # Rounded rectangle signed distance
-            dx = max(abs(x - cx) - (rad - corner), 0.0)
-            dy = max(abs(y - cy) - (rad - corner), 0.0)
-            dist = math.hypot(dx, dy) - corner
-            alpha_bg = max(0.0, min(1.0, 0.5 - dist))
-            if alpha_bg <= 0.0:
-                row.extend((0, 0, 0, 0))
-                continue
-
-            # Rich gradient background: deep royal blue -> vibrant cyan-blue
-            t = (x + y) / (2.0 * size)
-            r = int(20 + 28 * t)
-            g = int(88 + 115 * t)
-            b = int(210 + 42 * t)
-
-            # Draw crisp white 'A' / rocket chevron glyph in center
-            nx = (x - cx) / (size * 0.28)
-            ny = (y - cy) / (size * 0.28)
-            # Two legs of 'A' meeting at top (0, -0.82) down to (+-0.72, +0.78)
-            leg_l = abs((nx + 0.36 * (ny - 0.0)) - (-0.36 * 0.82 + 0.0))
-            # Exact distance to left segment (-0.68, 0.78) -> (0.0, -0.82)
-            def seg_dist(px, py, x1, y1, x2, y2):
-                vx, vy = x2 - x1, y2 - y1
-                wx, wy = px - x1, py - y1
-                c1 = vx * wx + vy * wy
-                c2 = vx * vx + vy * vy
-                u = max(0.0, min(1.0, c1 / c2))
-                return math.hypot(px - (x1 + u * vx), py - (y1 + u * vy))
-
-            d1 = seg_dist(nx, ny, -0.66, 0.76, 0.0, -0.80)
-            d2 = seg_dist(nx, ny, 0.66, 0.76, 0.0, -0.80)
-            d3 = seg_dist(nx, ny, -0.36, 0.22, 0.36, 0.22)
-            glyph_d = min(d1, d2, d3)
-            stroke = 0.145
-            glyph_cov = max(0.0, min(1.0, (stroke - glyph_d) * (size * 0.28)))
-
-            if glyph_cov > 0.0:
-                r = int(r * (1.0 - glyph_cov) + 255 * glyph_cov)
-                g = int(g * (1.0 - glyph_cov) + 255 * glyph_cov)
-                b = int(b * (1.0 - glyph_cov) + 255 * glyph_cov)
-
-            row.extend((r, g, b, int(alpha_bg * 255)))
+    for y in range(h):
+        row = bytearray(1 + stride)
+        row[0] = 1  # PNG Sub filter for significantly smaller size
+        base = y * stride
+        for x in range(stride):
+            left = rgba[base + x - 4] if x >= 4 else 0
+            row[1 + x] = (rgba[base + x] - left) & 0xFF
         rows.append(bytes(row))
-
     raw_data = b"".join(rows)
 
     def chunk(tag: bytes, payload: bytes) -> bytes:
         crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
         return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
 
-    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
     idat = zlib.compress(raw_data, 9)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+def encode_win32_dib_icon(w: int, h: int, rgba: bytearray) -> bytes:
+    """Encode 32-bit BGRA BITMAPINFOHEADER + bottom-up XOR mask + 1bpp AND mask."""
+    xor_sz = w * h * 4
+    and_stride = ((w + 31) // 32) * 4
+    and_sz = and_stride * h
+
+    bih = struct.pack(
+        "<IIIHHIIIIII",
+        40,              # biSize
+        w,               # biWidth
+        h * 2,           # biHeight (XOR + AND)
+        1,               # biPlanes
+        32,              # biBitCount
+        0,               # biCompression = BI_RGB
+        xor_sz + and_sz, # biSizeImage
+        0, 0, 0, 0,
+    )
+
+    xor_buf = bytearray(xor_sz)
+    and_buf = bytearray(and_sz)
+    for y in range(h):
+        src_y = h - 1 - y  # bottom-up
+        for x in range(w):
+            so = (src_y * w + x) * 4
+            do = (y * w + x) * 4
+            r, g, b, a = rgba[so], rgba[so + 1], rgba[so + 2], rgba[so + 3]
+            xor_buf[do] = b
+            xor_buf[do + 1] = g
+            xor_buf[do + 2] = r
+            xor_buf[do + 3] = a
+            if a == 0:
+                and_buf[y * and_stride + (x >> 3)] |= 0x80 >> (x & 7)
+
+    return bih + bytes(xor_buf) + bytes(and_buf)
 
 
 def align4(b: bytes) -> bytes:
@@ -106,25 +247,39 @@ def align4(b: bytes) -> bytes:
     return b if rem == 0 else b + b"\x00" * (4 - rem)
 
 
-def build_rsrc_coff() -> bytes:
-    icon64 = make_png_icon(64)
-    icon32 = make_png_icon(32)
+def load_logo_frames(logo_path: pathlib.Path) -> dict[int, tuple[bytearray, bytes]]:
+    src_w, src_h, src_rgba = decode_png_rgba(logo_path.read_bytes())
+    frames = {}
+    for sz in (256, 64, 48, 32, 16):
+        rgba = resize_rgba_premultiplied(src_w, src_h, src_rgba, sz, sz)
+        png = encode_png_rgba(sz, sz, rgba)
+        frames[sz] = (rgba, png)
+    return frames
 
-    # GRPICONDIR + 2x GRPICONDIRENTRY (14 bytes each; nID = 1 and 2)
-    grp_icon = struct.pack("<HHH", 0, 1, 2)
-    grp_icon += struct.pack("<BBBBHHIH", 64, 64, 0, 0, 1, 32, len(icon64), 1)
-    grp_icon += struct.pack("<BBBBHHIH", 32, 32, 0, 0, 1, 32, len(icon32), 2)
 
-    # Resource tree structure (sorted by Type ID ascending: 3=RT_ICON, 14=RT_GROUP_ICON, 24=RT_MANIFEST):
-    # Level 1 (Root): 3 entries -> Type 3, Type 14, Type 24
-    # Level 2 (Name/ID dirs):
-    #   Type 3  -> 2 entries (ID 1, ID 2)
-    #   Type 14 -> 1 entry   (ID 1)
-    #   Type 24 -> 1 entry   (ID 1)
-    # Level 3 (Language dirs, 4 total, each 1 entry -> Lang 0x0409):
-    #   (3,1)->Data0, (3,2)->Data1, (14,1)->Data2, (24,1)->Data3
-    # Data Entries: 4x IMAGE_RESOURCE_DATA_ENTRY (16 bytes each)
+def build_rsrc_coff(frames: dict[int, tuple[bytearray, bytes]]) -> bytes:
+    # Embed 256x256 as PNG (Vista+ standard) and 64/48/32/16 as uncompressed 32-bit BGRA DIBs
+    # so Explorer, Taskbar, Titlebar, and System Tray pick exact native frames with zero scaling loss.
+    icon_specs = [
+        (256, frames[256][1]),
+        (64, encode_win32_dib_icon(64, 64, frames[64][0])),
+        (48, encode_win32_dib_icon(48, 48, frames[48][0])),
+        (32, encode_win32_dib_icon(32, 32, frames[32][0])),
+        (16, encode_win32_dib_icon(16, 16, frames[16][0])),
+    ]
 
+    grp_icon = struct.pack("<HHH", 0, 1, len(icon_specs))
+    for idx, (sz, blob) in enumerate(icon_specs, start=1):
+        dim = 0 if sz >= 256 else sz
+        grp_icon += struct.pack("<BBBBHHIH", dim, dim, 0, 0, 1, 32, len(blob), idx)
+
+    # Resource tree structure (Type IDs ascending: 3=RT_ICON, 14=RT_GROUP_ICON, 24=RT_MANIFEST):
+    #   Root: 3 entries (Type 3, Type 14, Type 24)
+    #   Type 3: len(icon_specs) entries (ID 1..N)
+    #   Type 14: 1 entry (ID 1)
+    #   Type 24: 1 entry (ID 1)
+    #   Language dirs: N + 2 entries (each 1 entry -> Lang 0x0409)
+    #   Data entries: N + 2 IMAGE_RESOURCE_DATA_ENTRY structs (16 bytes each)
     def dir_hdr(num_id: int) -> bytes:
         return struct.pack("<IIHHHH", 0, 0, 0, 0, 0, num_id)
 
@@ -132,54 +287,51 @@ def build_rsrc_coff() -> bytes:
         off = (offset | 0x80000000) if is_dir else offset
         return struct.pack("<II", id_val, off)
 
-    # Compute exact offsets inside .rsrc
+    n_icons = len(icon_specs)
+    n_leaves = n_icons + 2
+
     off_root = 0
-    sz_root = 16 + 3 * 8  # 40
+    sz_root = 16 + 3 * 8
+    off_t3 = off_root + sz_root
+    sz_t3 = 16 + n_icons * 8
+    off_t14 = off_t3 + sz_t3
+    sz_t14 = 16 + 1 * 8
+    off_t24 = off_t14 + sz_t14
+    sz_t24 = 16 + 1 * 8
 
-    off_t3 = off_root + sz_root        # 40
-    sz_t3 = 16 + 2 * 8                 # 32
-    off_t14 = off_t3 + sz_t3           # 72
-    sz_t14 = 16 + 1 * 8                # 24
-    off_t24 = off_t14 + sz_t14         # 96
-    sz_t24 = 16 + 1 * 8                # 24
+    off_lang_start = off_t24 + sz_t24
+    sz_lang = 16 + 1 * 8  # 24 bytes each
+    off_data_entries = off_lang_start + n_leaves * sz_lang
+    off_payloads = off_data_entries + n_leaves * 16
 
-    off_l_3_1 = off_t24 + sz_t24       # 120 (sz 24)
-    off_l_3_2 = off_l_3_1 + 24         # 144 (sz 24)
-    off_l_14_1 = off_l_3_2 + 24        # 168 (sz 24)
-    off_l_24_1 = off_l_14_1 + 24       # 192 (sz 24)
-
-    off_data_entries = off_l_24_1 + 24  # 216
-    # 4 data entries * 16 = 64 bytes -> raw payloads start at 280
-    off_payloads = off_data_entries + 4 * 16  # 280
-
-    payloads = [icon64, icon32, grp_icon, MANIFEST_XML]
+    payloads = [blob for _, blob in icon_specs] + [grp_icon, MANIFEST_XML]
     payload_offsets = []
-    blob = bytearray()
+    blob_bytes = bytearray()
     cur = off_payloads
     for p in payloads:
         payload_offsets.append((cur, len(p)))
         padded = align4(p)
-        blob.extend(padded)
+        blob_bytes.extend(padded)
         cur += len(padded)
 
     tree = bytearray()
-    # Root
+    # Level 1: Root
     tree.extend(dir_hdr(3))
     tree.extend(dir_ent(3, off_t3, True))
     tree.extend(dir_ent(14, off_t14, True))
     tree.extend(dir_ent(24, off_t24, True))
-    # Type 3 (RT_ICON)
-    tree.extend(dir_hdr(2))
-    tree.extend(dir_ent(1, off_l_3_1, True))
-    tree.extend(dir_ent(2, off_l_3_2, True))
-    # Type 14 (RT_GROUP_ICON)
+    # Level 2: Type 3 (RT_ICON)
+    tree.extend(dir_hdr(n_icons))
+    for idx in range(n_icons):
+        tree.extend(dir_ent(idx + 1, off_lang_start + idx * sz_lang, True))
+    # Level 2: Type 14 (RT_GROUP_ICON)
     tree.extend(dir_hdr(1))
-    tree.extend(dir_ent(1, off_l_14_1, True))
-    # Type 24 (RT_MANIFEST)
+    tree.extend(dir_ent(1, off_lang_start + n_icons * sz_lang, True))
+    # Level 2: Type 24 (RT_MANIFEST)
     tree.extend(dir_hdr(1))
-    tree.extend(dir_ent(1, off_l_24_1, True))
-    # Lang dirs (0x0409 = en-US)
-    for idx in range(4):
+    tree.extend(dir_ent(1, off_lang_start + (n_icons + 1) * sz_lang, True))
+    # Level 3: Lang dirs (0x0409 = en-US)
+    for idx in range(n_leaves):
         tree.extend(dir_hdr(1))
         tree.extend(dir_ent(0x0409, off_data_entries + idx * 16, False))
 
@@ -188,13 +340,11 @@ def build_rsrc_coff() -> bytes:
     reloc_addrs = []
     data_ent_bytes = bytearray()
     for idx, (poff, plen) in enumerate(payload_offsets):
-        reloc_addrs.append(off_data_entries + idx * 16)  # OffsetToData field
+        reloc_addrs.append(off_data_entries + idx * 16)
         data_ent_bytes.extend(struct.pack("<IIII", poff, plen, 0, 0))
 
-    rsrc_data = bytes(tree) + bytes(data_ent_bytes) + bytes(blob)
+    rsrc_data = bytes(tree) + bytes(data_ent_bytes) + bytes(blob_bytes)
 
-    # Build COFF Object (IMAGE_FILE_MACHINE_AMD64 = 0x8664)
-    # Header (20B) + 1 Section Header (40B) + rsrc_data + 4 Relocs (10B each) + 1 Symbol (18B) + StringTable (4B)
     coff_hdr_sz = 20
     sec_hdr_sz = 40
     raw_ptr = coff_hdr_sz + sec_hdr_sz
@@ -204,44 +354,71 @@ def build_rsrc_coff() -> bytes:
 
     coff_hdr = struct.pack(
         "<HHIIIHH",
-        0x8664,      # Machine: AMD64
-        1,           # NumberOfSections
-        0,           # TimeDateStamp
-        sym_ptr,     # PointerToSymbolTable
-        1,           # NumberOfSymbols
-        0,           # SizeOfOptionalHeader
-        0,           # Characteristics
+        0x8664,
+        1,
+        0,
+        sym_ptr,
+        1,
+        0,
+        0,
     )
 
     sec_hdr = struct.pack(
         "<8sIIIIIIHHI",
         b".rsrc\x00\x00\x00",
-        0,                  # VirtualSize
-        0,                  # VirtualAddress
-        len(rsrc_data),     # SizeOfRawData
-        raw_ptr,            # PointerToRawData
-        reloc_ptr,          # PointerToRelocations
-        0,                  # PointerToLinenumbers
-        num_relocs,         # NumberOfRelocations
-        0,                  # NumberOfLinenumbers
-        0x40000040,         # IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
+        0,
+        0,
+        len(rsrc_data),
+        raw_ptr,
+        reloc_ptr,
+        0,
+        num_relocs,
+        0,
+        0x40000040,
     )
 
-    # IMAGE_REL_AMD64_ADDR32NB = 0x0003 against symbol 0 (.rsrc)
     relocs = b"".join(struct.pack("<IIH", addr, 0, 0x0003) for addr in reloc_addrs)
-
-    # Symbol 0: ".rsrc", SectionNumber=1, Type=0, StorageClass=3 (IMAGE_SYM_CLASS_STATIC)
     sym0 = struct.pack("<8sIhHBB", b".rsrc\x00\x00\x00", 0, 1, 0, 3, 0)
-    str_tab = struct.pack("<I", 4)  # empty string table (size=4)
+    str_tab = struct.pack("<I", 4)
 
     return coff_hdr + sec_hdr + rsrc_data + relocs + sym0 + str_tab
 
 
+def write_logo_go(dst: pathlib.Path, png_bytes: bytes) -> None:
+    lines = [
+        "// Code generated by tools/gen_rsrc.py from assets/logo.png; DO NOT EDIT.",
+        "",
+        "package config",
+        "",
+        "// LogoPNG returns the embedded 256x256 RGBA PNG brand logo.",
+        "func LogoPNG() []byte {",
+        "\tout := make([]byte, len(logoPNGBytes))",
+        "\tcopy(out, logoPNGBytes)",
+        "\treturn out",
+        "}",
+        "",
+        "var logoPNGBytes = []byte{",
+    ]
+    for i in range(0, len(png_bytes), 16):
+        chunk = ", ".join(f"0x{b:02x}" for b in png_bytes[i : i + 16])
+        lines.append(f"\t{chunk},")
+    lines.append("}")
+    lines.append("")
+    dst.write_bytes("\n".join(lines).encode("utf-8"))
+
+
 if __name__ == "__main__":
     root = pathlib.Path(__file__).resolve().parent.parent
-    out_dir = root / "cmd" / "agy-unlocker"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / "rsrc_windows_amd64.syso"
-    data = build_rsrc_coff()
-    target.write_bytes(data)
-    print(f"Generated {target} ({len(data)} bytes)")
+    logo_src = root / "assets" / "logo.png"
+    frames = load_logo_frames(logo_src)
+
+    cmd_dir = root / "cmd" / "agy-unlocker"
+    cmd_dir.mkdir(parents=True, exist_ok=True)
+    syso_target = cmd_dir / "rsrc_windows_amd64.syso"
+    syso_data = build_rsrc_coff(frames)
+    syso_target.write_bytes(syso_data)
+    print(f"Generated {syso_target} ({len(syso_data)} bytes)")
+
+    logo_go_target = root / "internal" / "config" / "logo_data.go"
+    write_logo_go(logo_go_target, frames[256][1])
+    print(f"Generated {logo_go_target} ({len(frames[256][1])} bytes PNG)")

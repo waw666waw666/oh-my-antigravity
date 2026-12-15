@@ -49,7 +49,10 @@ var (
 	procEnableWindow                  = user32.NewProc("EnableWindow")
 	procMessageBoxW                   = user32.NewProc("MessageBoxW")
 	procLoadIconW                     = user32.NewProc("LoadIconW")
+	procLoadImageW                    = user32.NewProc("LoadImageW")
 	procLoadCursorW                   = user32.NewProc("LoadCursorW")
+	procGetDC                         = user32.NewProc("GetDC")
+	procReleaseDC                     = user32.NewProc("ReleaseDC")
 	procGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	procFindWindowW                   = user32.NewProc("FindWindowW")
@@ -63,8 +66,13 @@ var (
 	procFillRect                      = user32.NewProc("FillRect")
 	procDrawTextW                     = user32.NewProc("DrawTextW")
 
-	procCreateFontW      = gdi32.NewProc("CreateFontW")
-	procCreateSolidBrush = gdi32.NewProc("CreateSolidBrush")
+	procCreateFontW             = gdi32.NewProc("CreateFontW")
+	procCreateCompatibleDC      = gdi32.NewProc("CreateCompatibleDC")
+	procCreateCompatibleBitmap  = gdi32.NewProc("CreateCompatibleBitmap")
+	procDeleteDC                = gdi32.NewProc("DeleteDC")
+	procSetDIBits               = gdi32.NewProc("SetDIBits")
+	procBitBlt                  = gdi32.NewProc("BitBlt")
+	procCreateSolidBrush        = gdi32.NewProc("CreateSolidBrush")
 	procCreatePen        = gdi32.NewProc("CreatePen")
 	procSelectObject     = gdi32.NewProc("SelectObject")
 	procRoundRect        = gdi32.NewProc("RoundRect")
@@ -158,6 +166,15 @@ const (
 
 	smCxScreen = 0
 	smCyScreen = 1
+	smCxIcon   = 11
+	smCyIcon   = 12
+	smCxSmIcon = 49
+	smCySmIcon = 50
+
+	imageIcon      = 1
+	lrDefaultColor = 0x00000000
+	lrShared       = 0x00008000
+	srcCopy        = 0x00CC0020
 
 	idiApplication = 32512
 	idcArrow       = 32512
@@ -392,12 +409,32 @@ func ApplyDarkScrollbarTheme(hwnd uintptr) {
 
 func LoadEmbeddedAppIcon() uintptr {
 	hInst, _, _ := procGetModuleHandleW.Call(0)
+	cx, _, _ := procGetSystemMetrics.Call(smCxIcon)
+	cy, _, _ := procGetSystemMetrics.Call(smCyIcon)
+	if cx > 0 && cy > 0 && procLoadImageW.Find() == nil {
+		if icon, _, _ := procLoadImageW.Call(hInst, makeIntResource(1), imageIcon, cx, cy, lrDefaultColor|lrShared); icon != 0 {
+			return icon
+		}
+	}
 	icon, _, _ := procLoadIconW.Call(hInst, makeIntResource(1))
 	if icon != 0 {
 		return icon
 	}
 	fallback, _, _ := procLoadIconW.Call(0, makeIntResource(idiApplication))
 	return fallback
+}
+
+// LoadEmbeddedSmallIcon loads the small application icon sized for titlebars and the system tray.
+func LoadEmbeddedSmallIcon() uintptr {
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	cx, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
+	cy, _, _ := procGetSystemMetrics.Call(smCySmIcon)
+	if cx > 0 && cy > 0 && procLoadImageW.Find() == nil {
+		if icon, _, _ := procLoadImageW.Call(hInst, makeIntResource(1), imageIcon, cx, cy, lrDefaultColor|lrShared); icon != 0 {
+			return icon
+		}
+	}
+	return LoadEmbeddedAppIcon()
 }
 
 func EnsureSingleInstance(className string, quickLaunch bool) (uintptr, bool) {

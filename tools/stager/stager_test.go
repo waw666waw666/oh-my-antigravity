@@ -239,6 +239,8 @@ func TestStageTree_RealRepoInvariants(t *testing.T) {
 		`"org.gnome.system.proxy.http"`:  false,
 		`"org.gnome.system.proxy.socks"`: false,
 		`agy-launcher.desktop`:           false,
+		`"scutil"`:                       false,
+		`AppIcon.icns`:                   false,
 	}
 
 	fset := token.NewFileSet()

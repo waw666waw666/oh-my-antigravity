@@ -1,5 +1,5 @@
 """
-Defender-safe hardened release builder for AgyLauncher (Windows amd64 & Linux amd64/arm64):
+Defender-safe hardened release builder for AgyLauncher (Windows amd64, Linux amd64/arm64, macOS amd64/arm64):
   1. Regenerates embedded Win32 icon/manifest COFF (.syso) and fresh split-key SHA-256 CTR string vault.
   2. Stages a temporary Go build tree via tools/stager (Go stdlib go/parser + go/ast + go/format)
      with opaque module name, package paths, filenames, and internal symbol names so .gopclntab /
@@ -11,6 +11,8 @@ Defender-safe hardened release builder for AgyLauncher (Windows amd64 & Linux am
        --target windows-amd64  (default; also supports legacy positional [output_exe])
        --target linux-amd64
        --target linux-arm64
+       --target darwin-amd64
+       --target darwin-arm64
        --target all
   4. Executes binary `--self-test` on matching host OS and scans output bytes for zero plaintext leaks.
 """
@@ -29,6 +31,8 @@ TARGETS = {
     "windows-amd64": ("windows", "amd64", "AgyLauncher.exe"),
     "linux-amd64": ("linux", "amd64", "agy-launcher-linux-amd64"),
     "linux-arm64": ("linux", "arm64", "agy-launcher-linux-arm64"),
+    "darwin-amd64": ("darwin", "amd64", "agy-launcher-darwin-amd64"),
+    "darwin-arm64": ("darwin", "arm64", "agy-launcher-darwin-arm64"),
 }
 
 
@@ -109,14 +113,13 @@ def main():
     parser.add_argument(
         "--target",
         default="windows-amd64",
-        choices=["windows-amd64", "linux-amd64", "linux-arm64", "all"],
+        choices=["windows-amd64", "linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "all"],
         help="Build target platform (default: windows-amd64)",
     )
     args = parser.parse_args()
 
     selected = list(TARGETS.keys()) if args.target == "all" else [args.target]
-    if "windows-amd64" in selected:
-        run_step([sys.executable, str(ROOT / "tools" / "gen_rsrc.py")], cwd=ROOT)
+    run_step([sys.executable, str(ROOT / "tools" / "gen_rsrc.py")], cwd=ROOT)
     run_step([sys.executable, str(ROOT / "tools" / "gen_vault.py")], cwd=ROOT)
 
     for target_name in selected:

@@ -1,6 +1,10 @@
+<p align="center">
+  <img src="assets/logo.png" alt="oh-my-antigravity logo" width="96" />
+</p>
+
 # oh-my-antigravity
 
-**Antigravity Desktop 桌面启动助手（Windows & Linux 单文件零依赖版）** —— 解决部分账号登录官方原版 Antigravity 时被地区资格页拦截（`Sorry, this account is ineligible to use Antigravity`）的问题，**不修改客户端安装包、不改 `app.asar`、不污染系统根证书库**，官方客户端自动更新也不会失效。
+**Antigravity Desktop 桌面启动助手（Windows / macOS / Linux 单文件零依赖版）** —— 解决部分账号登录官方原版 Antigravity 时被地区资格页拦截（`Sorry, this account is ineligible to use Antigravity`）的问题，**不修改客户端安装包、不改 `app.asar`、不污染系统根证书库**，官方客户端自动更新也不会失效。
 
 > 💬 **学 AI 和技术加 QQ 群：`971026075`**  
 > 欢迎进群交流 AI 工具、开发实战、问题排障与后续版本更新。
@@ -16,7 +20,7 @@
 ![使用前地区资格拦截界面](assets/01-ineligible.jpg)
 
 ### 3. 使用中：启动助手自动接管、剥离拦截并记录全流程日志
-![Antigravity 启动助手 v2.1 运行界面](assets/02-launcher.png)
+![Antigravity 启动助手运行界面](assets/02-launcher.png)
 
 ### 4. 使用后：顺利进入客户端并正常发起对话
 ![成功进入对话效果](assets/03-chat-working.png)
@@ -25,9 +29,9 @@
 
 ## 二、核心特点
 
-- **跨平台单文件即下即用**：仅需在 [Releases](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载对应系统的单文件（Windows [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/latest/download/AgyLauncher.exe) / Linux [`agy-launcher-linux-amd64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/latest/download/agy-launcher-linux-amd64) / [`agy-launcher-linux-arm64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/latest/download/agy-launcher-linux-arm64)），无需安装 Node.js、Python 或 GTK/Qt 运行库。
+- **跨平台单文件即下即用**：仅需在 [Releases](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 下载对应系统的单文件（Windows `AgyLauncher.exe` / macOS `agy-launcher-darwin-arm64` & `darwin-amd64` / Linux `agy-launcher-linux-amd64` & `linux-arm64`），无需安装 Node.js、Python 或 GTK/Qt 运行库。
 - **零改包、抗升级**：通过原版客户端原生环境变量启动本地转发通道与独立本地证书，完全不改动官方 `Antigravity`、`app.asar` 或系统证书库。
-- **网络自适应**：Windows 自动跟随系统代理；Linux 自动读取环境变量（`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`）与 GNOME (`gsettings`) / KDE (`kioslaverc`) 桌面代理，并支持手动指定 `HTTP` / `SOCKS5` 上游或直连。
+- **网络自适应**：Windows 自动跟随 WinHTTP 系统代理；macOS 自动通过 `scutil --proxy` 跟随系统代理；Linux 自动读取环境变量（`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`）与 GNOME (`gsettings`) / KDE (`kioslaverc`) 桌面代理，并支持手动指定 `HTTP` / `SOCKS5` 上游或直连。
 - **原生兼容 WSL 2（NAT 与镜像网络）**：默认开启 **“WSL 兼容模式”**，自动绑定宿主机 WSL 虚拟网卡并通过 `WSLENV` 透传代理通道与 `/mnt/...` 证书路径（同时兼容 `.wslconfig` `networkingMode=mirrored`），切换 Antigravity 至 WSL 模式后同样生效。
 - **多屏高分屏适配 + 系统托盘常驻**：支持在不同分辨率与缩放比显示器之间自由拖动不变形；点击右上角关闭默认最小化到右下角系统托盘持续提供本地转发。
 - **清晰流程日志**：窗口内置“流程执行日志”，分阶段展示初始化、网络测速、客户端拉起、资格校验与改写、模型可用性验证和对话连接状态。
@@ -36,14 +40,16 @@
 
 ## 三、下载与使用教程
 
-### 第 1 步：下载程序（`v2.3`）
+### 第 1 步：下载程序（`v2.4.0`）
 前往本仓库的 [Releases 页面](https://github.com/zc-zhangchen/oh-my-antigravity/releases) 或直接点击下方直链下载对应平台版本：
 
 | 平台 | 文件 | SHA-256 |
 | :--- | :--- | :--- |
-| Windows (`amd64` 桌面版) | [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.3/AgyLauncher.exe) | `60B76F3C564DE6A1FB1D67B535D48D1C53306E49539CDBDE8879B9997C3BD881` |
-| Linux Desktop (`amd64`) | [`agy-launcher-linux-amd64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.3/agy-launcher-linux-amd64) | `688E674583A22CC28581474AD835161439ABCB133DF9BA7FE7B97B4FE0C67841` |
-| Linux Desktop (`arm64`) | [`agy-launcher-linux-arm64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.3/agy-launcher-linux-arm64) | `8DC9B3234E825293AC508932616590BA4E9ACF28C8AC4E4458B87AD8E69C5B71` |
+| Windows (`amd64` 桌面版) | [`AgyLauncher.exe`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/AgyLauncher.exe) | `0EEB8AF52BDF0DD59CB0C52202A1D54C3D5DCE84FA11B4559F490800D587CF7D` |
+| macOS (Apple Silicon `arm64`) | [`agy-launcher-darwin-arm64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-darwin-arm64) | `25BA48BE67F4E4A55E38B1624DA9E739257370499FDBC585E053C226E2F778AA` |
+| macOS (Intel `amd64`) | [`agy-launcher-darwin-amd64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-darwin-amd64) | `8CC91E1208AC8E819CCB27B6CBC841A7E17FD5C2A705D020E8D4FB0BBE4FDA21` |
+| Linux Desktop (`amd64`) | [`agy-launcher-linux-amd64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-linux-amd64) | `84B7CBCE95F179CB332C2D43FAC08255137CB9EDDDEB39BA82AB8408E11EF4E9` |
+| Linux Desktop (`arm64`) | [`agy-launcher-linux-arm64`](https://github.com/zc-zhangchen/oh-my-antigravity/releases/download/v2.4.0/agy-launcher-linux-arm64) | `7AD05483DFDD1E188B2831EEB15158C224EC7740E095A9287410C545ED6370B9` |
 
 ### 第 2 步：先退出已在运行的 Antigravity（重要）
 由于 Antigravity 客户端自带单实例保护机制，**如果之前直接打开了 Antigravity，请先完全关闭所有 Antigravity 窗口**，再由本启动助手重新拉起，否则代理配置不会注入到后台语言服务。
@@ -71,7 +77,20 @@ chmod +x ./agy-launcher-linux-amd64
   - `--probe`：启动前测试到云端的加密握手延迟；
   - `--relaxed-cert`：开启宽松证书模式；
   - `--proxy-only`：仅启动本地网关并打印可直接用于手动启动客户端的 `export` 环境变量；
-  - `--install-desktop`：在 `~/.local/share/applications/agy-launcher.desktop` 创建 Linux 桌面应用快捷方式。
+  - `--install-desktop`：在 `~/.local/share/applications/agy-launcher.desktop` 创建 Linux 桌面应用快捷方式（并安装应用图标）。
+
+**macOS 桌面端（Apple Silicon `arm64` / Intel `amd64`）**：
+```bash
+# 首次运行需移除 macOS 隔离属性并赋予可执行权限
+xattr -d com.apple.quarantine ./agy-launcher-darwin-arm64
+chmod +x ./agy-launcher-darwin-arm64
+./agy-launcher-darwin-arm64
+```
+- 常用参数：
+  - `--client /Applications/Antigravity.app`：指定 macOS 版 Antigravity 路径（支持直接传 `.app` 包或内部二进制路径，默认自动识别 `/Applications/Antigravity.app` 与 `~/Applications/Antigravity.app`）；
+  - `--upstream auto`（自动通过 `scutil --proxy` 读取系统代理）/ `http://127.0.0.1:7890` / `socks5://...` / `direct`；
+  - `--probe` / `--relaxed-cert` / `--proxy-only`：与 Linux 端一致；
+  - `--install-app`：在 `~/Applications/AgyLauncher.app` 生成带图标的 macOS 启动应用，后续可直接从启动台 / Spotlight 双击运行。
 
 ---
 
@@ -102,18 +121,18 @@ chmod +x ./agy-launcher-linux-amd64
 
 本项目已开源完整 Go 桌面端与代理内核源码（零第三方依赖，仅依赖 Go 标准库与对应平台原生接口；构建脚本仅使用 Python 3 标准库）：
 
-- **环境要求**：Go `1.23+`、Python `3.x`（支持 Windows `amd64` 与 Linux `amd64` / `arm64` 交叉编译）
+- **环境要求**：Go `1.23+`、Python `3.x`（支持 Windows `amd64`、Linux `amd64` / `arm64`、macOS `amd64` / `arm64` 交叉编译）
 - **目录结构**：
-  - `cmd/agy-unlocker/`：平台入口（`main_windows.go` 桌面 GUI / `main_linux.go` Linux Desktop CLI）与 Windows 资源清单（`.syso`）
-  - `internal/ui/`：Windows 原生 Win32 + GDI 双缓冲窗口界面、动态 DPI 适配与系统托盘（`//go:build windows`）
+  - `cmd/agy-unlocker/`：平台入口（`main_windows.go` 桌面 GUI / `main_unix.go` macOS & Linux CLI / `desktop_linux.go` / `desktop_darwin.go`）与 Windows 资源清单（`.syso`）
+  - `internal/ui/`：Windows 原生 Win32 + GDI 窗口界面、品牌 Logo 绘制、动态 DPI 适配与系统托盘（`//go:build windows`）
   - `internal/proxy/`：跨平台本地 CONNECT 网关、分流转发、流程日志与单元测试
   - `internal/rewrite/`：初始化阶段资格校验响应兼容改写与解压处理
   - `internal/cert/`：本地私有根证书生成与按域名动态签发证书
-  - `internal/upstream/`：Windows WinHTTP / Linux GNOME & KDE 系统代理探测、WSL 虚拟网卡与镜像模式识别、HTTP / SOCKS5 上游隧道拨号
-  - `internal/launcher/`：Windows / Linux 客户端自动定位、单实例检测、隔离环境注入与安全拉起
-  - `internal/config/`：运行目录（Windows `%APPDATA%\AgyLauncher` / Linux `$XDG_CONFIG_HOME/agy-launcher`）、便携 `./data` 模式及配置持久化
+  - `internal/upstream/`：Windows WinHTTP / macOS `scutil` / Linux GNOME & KDE 系统代理探测、WSL 虚拟网卡与镜像模式识别、HTTP / SOCKS5 上游隧道拨号
+  - `internal/launcher/`：Windows / macOS (`.app` 解析与直拉) / Linux 客户端自动定位、单实例检测、隔离环境注入与安全拉起
+  - `internal/config/`：运行目录（Windows `%APPDATA%\AgyLauncher` / macOS `~/Library/Application Support/AgyLauncher` / Linux `$XDG_CONFIG_HOME/agy-launcher`）、便携 `./data` 模式、内嵌 Logo 与配置持久化
   - `internal/vault/`：构建期动态密钥加密的字符串库
-  - `tools/`：图标与清单生成器（`gen_rsrc.py`）、加密串生成器（`gen_vault.py`）、多平台发布构建脚本（`build_release.py`）与二进制明文审计工具（`audit_binary.py`）
+  - `tools/`：图标与清单生成器（`gen_rsrc.py`）、加密串生成器（`gen_vault.py`）、Go AST 混淆暂存器（`stager/`）、多平台发布构建脚本（`build_release.py`）与二进制明文审计工具（`audit_binary.py`）
 
 - **运行测试**：
   ```powershell
@@ -121,11 +140,11 @@ chmod +x ./agy-launcher-linux-amd64
   ```
 - **一键构建全平台发布版**（自动重生成资源与随机密钥加密表，执行编译、自检及 `audit_binary.py` 审计，输出至 `dist\`）：
   ```powershell
-  # 构建 Windows + Linux (amd64 & arm64) 全部版本
+  # 构建 Windows + Linux (amd64/arm64) + macOS (amd64/arm64) 全部版本
   python .\tools\build_release.py --target all
 
-  # 或仅构建单平台：windows-amd64 / linux-amd64 / linux-arm64
-  python .\tools\build_release.py --target linux-amd64
+  # 或仅构建单平台：windows-amd64 / linux-amd64 / linux-arm64 / darwin-amd64 / darwin-arm64
+  python .\tools\build_release.py --target darwin-arm64
   ```
 - **普通开发编译**：
   ```powershell
@@ -133,6 +152,8 @@ chmod +x ./agy-launcher-linux-amd64
   go build -ldflags "-H=windowsgui" -o AgyLauncher.exe ./cmd/agy-unlocker
   # Linux
   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o agy-launcher-linux-amd64 ./cmd/agy-unlocker
+  # macOS (Apple Silicon)
+  GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o agy-launcher-darwin-arm64 ./cmd/agy-unlocker
   ```
 
 ---
